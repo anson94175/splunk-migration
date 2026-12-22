@@ -40,8 +40,8 @@ check → export → transform →（人工項目）→ import → verify → �
 2. 取得程式（private repo，第一次 clone 時會由 Git Credential Manager 跳出 GitHub 登入），並固定在 Release 版本：
 
    ```powershell
-   git clone https://github.com/<owner>/splunk-migration.git
-   cd splunk-migration
+   git clone https://github.com/anson94175/splunk_migration.git
+   cd splunk_migration
    git checkout v0.1.0
    ```
 
