@@ -11,6 +11,11 @@
 - `DST_TLS_CHECK_HOSTNAME` / `SRC_TLS_CHECK_HOSTNAME`：仍然驗證憑證鏈，只略過主機名稱比對，必須搭配 `*_CA_BUNDLE` 使用。適用於新主機使用 Splunk 預設憑證（沒有 SAN）並以 IP 連線的情況。
 - `check` 會顯示每台主機使用的 TLS 設定；憑證驗證失敗時，會提示可以怎麼處理。
 - `splunk_migrate.py` 免安裝啟動檔：工作機只要有 Python 3.11 以上，就能用 `python splunk_migrate.py <指令>` 執行。
+- `apps` 指令：比對新舊主機的 app 版本與 alert action（參數 key、alert 使用次數），參數值一律遮蔽，寫到 `exports/apps-<時間>.md`。
+- alert action 對照改寫：`action-map.json`（可用 `ACTION_MAP_FILE` 指定）讓 `transform` 把舊 action 改寫成新 action，例如 mattermost → Better Webhook；附 `action-map.example.json`。
+- `SKIP_STEPS=users,auth`：本機帳號與 LDAP / SAML 驗證設定改由人工處理時，`import` 與 `verify` 都會略過，報告也不再列出 LDAP bind 密碼項目。
+- `import` 時，擁有者在新主機沒有帳號的物件改由 nobody 擁有（私人物件改為 app 分享），並列在匯入報告中；`verify` 以相同規則比對。
+- `sources --target`：列出已經送到新主機的 syslog 送方，方便逐台切換設備時追蹤進度。
 - syslog 送方清單：`export` 與 `sources` 會另外產生 `syslog_sources.csv`，依 source、host 列出 udp:/tcp: 網路 input 的送方，以及 host 是否為 IP。
 
 ### Changed
@@ -23,6 +28,8 @@
 - 列出 indexes 時加上 `datatype=all`，metrics index 也會納入匯出與比對。
 - lookup 匯出時略過 Splunk 隨附的 `geo_countries.kmz`、`geo_us_states.kmz`，不再列為人工項目。
 - 報告中的「下一步」指令改為 `python splunk_migrate.py`。
+- README 的工作機準備改為離線流程：開發機 `git pull` 後整個複製程式資料夾，程式與資料（`.env`、`exports\`）分開放。
+- README 的 syslog 說明改為 Windows：新主機開放防火牆 UDP 514，先以新 IP 接收、逐台切換設備，最後再接手舊 IP。
 
 ### Removed
 - 執行期依賴 `httpx`、`python-dotenv`，以及開發依賴 `respx`。

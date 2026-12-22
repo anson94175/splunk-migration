@@ -19,13 +19,21 @@ from .catalog import KINDS, SPECIAL_STEPS, Kind
 from .client import SplunkClient, SplunkError
 from .config import Settings
 from .handlers import auth, kvstore, lookups, users
-from .records import entry_key, label, ns_owner, record_key
+from .records import entry_key, label, ns_owner, record_key, remap_missing_owner
 from .results import Results
 from .store import read_json
 
 
 def target_apps(dst: SplunkClient) -> set[str]:
     return {e["name"] for e in dst.list_entries(dst.svc("apps/local"))}
+
+
+def target_users(dst: SplunkClient) -> set[str] | None:
+    """目標端現有帳號；取不到時回傳 None（不改擁有者）。"""
+    try:
+        return {e["name"] for e in dst.list_entries(dst.svc("authentication/users"))}
+    except SplunkError:
+        return None
 
 
 @dataclass(frozen=True)
@@ -89,6 +97,7 @@ def import_kind(
     apply: bool,
     overwrite: bool,
     apps: set[str],
+    users_on_target: set[str] | None = None,
 ) -> None:
     if not records:
         return
@@ -98,6 +107,11 @@ def import_kind(
 
     for rec in records:
         target = label(rec)
+        if kind.acl and kind.style != "global":
+            note = remap_missing_owner(rec, users_on_target)
+            if note:
+                res.add(kind.name, target, "owner_remapped", note)
+                target = label(rec)
         if kind.style != "global" and rec["app"] not in apps:
             res.add(kind.name, target, "skipped_missing_app", f"目標端沒有 app `{rec['app']}`，請先安裝")
             continue
@@ -140,12 +154,15 @@ def import_all(
     if not conv.is_dir():
         raise FileNotFoundError(f"{conv} 不存在，請先執行 transform")
     apps = target_apps(dst)
+    users_on_target = target_users(dst)
+    skip = set(settings.skip_steps)
 
     steps: list[tuple[int, str, Callable[[], None]]] = []
     for kind in KINDS:
         def run(kind: Kind = kind) -> None:
             records = read_json(conv / f"{kind.name}.json", []) or []
-            import_kind(dst, kind, records, res, apply=apply, overwrite=overwrite, apps=apps)
+            import_kind(dst, kind, records, res, apply=apply, overwrite=overwrite, apps=apps,
+                        users_on_target=users_on_target)
         steps.append((kind.order, kind.name, run))
 
     steps += [
@@ -158,11 +175,15 @@ def import_all(
                                  batch_size=settings.kv_batch_size, target_apps=apps)),
         (SPECIAL_STEPS["lookups"], "lookups",
          lambda: lookups.import_(dst, run_dir, res, apply=apply, overwrite=overwrite,
-                                 chunk_bytes=settings.lookup_chunk_bytes, target_apps=apps)),
+                                 chunk_bytes=settings.lookup_chunk_bytes, target_apps=apps,
+                                 users_on_target=users_on_target)),
     ]
 
     for _, name, fn in sorted(steps, key=lambda s: s[0]):
         if only and name not in only:
+            continue
+        if name in skip:
+            res.add(name, "*", "skipped_by_setting", "SKIP_STEPS 設定不搬移，請人工處理")
             continue
         log(f"  {name} ...")
         try:

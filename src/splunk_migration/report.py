@@ -14,6 +14,7 @@ ACTION_ZH = {
     "planned_create": "預計建立", "planned_update": "預計更新", "planned_write": "預計寫入",
     "skipped_exists": "已存在略過", "skipped_missing_app": "缺 app 略過",
     "skipped_external": "外部帳號略過", "unchanged": "內容相同", "manual": "需人工", "error": "錯誤",
+    "owner_remapped": "擁有者改 nobody", "skipped_by_setting": "依設定不搬移",
 }
 
 
@@ -21,7 +22,7 @@ def _md_escape(s: str) -> str:
     return str(s).replace("|", "\\|").replace("\n", " ")
 
 
-def transform_report(run_dir: Path) -> str:
+def transform_report(run_dir: Path, skip_steps: frozenset[str] = frozenset()) -> str:
     raw, conv = run_dir / "raw", run_dir / "converted"
     meta = read_json(raw / "_meta.json", {}) or {}
     summary = read_json(conv / "_summary.json", {}) or {}
@@ -64,21 +65,27 @@ def transform_report(run_dir: Path) -> str:
                 warn_lines.append(f"| {kind} | {_md_escape(label(rec))} | {_md_escape(w)} |")
             for m in rec.get("manual", []):
                 manual_lines.append(f"| {kind} | {_md_escape(label(rec))} | {_md_escape(m)} |")
-    auth = read_json(conv / "auth.json", {}) or {}
-    for m in auth.get("manual", []):
-        manual_lines.append(f"| auth | {auth.get('auth_type', '')} | {_md_escape(m)} |")
-    for s in auth.get("strategies", []):
-        manual_lines.append(f"| auth | {s['name']} | LDAP bind 密碼無法匯出，請在 .env 設定 LDAP_BIND_PASSWORD_<STRATEGY> |")
-    ext = read_json(conv / "users_external.json", []) or []
-    if ext:
-        manual_lines.append(f"| users | （{len(ext)} 個） | LDAP/SAML 帳號不建立本機帳號，登入時自動建立 |")
+    if "auth" in skip_steps:
+        manual_lines.append("| auth | * | 依 SKIP_STEPS 設定不搬移：LDAP / SAML 驗證設定請在新主機人工設定 |")
+    else:
+        auth = read_json(conv / "auth.json", {}) or {}
+        for m in auth.get("manual", []):
+            manual_lines.append(f"| auth | {auth.get('auth_type', '')} | {_md_escape(m)} |")
+        for s in auth.get("strategies", []):
+            manual_lines.append(f"| auth | {s['name']} | LDAP bind 密碼無法匯出，請在 .env 設定 LDAP_BIND_PASSWORD_<STRATEGY> |")
+    if "users" in skip_steps:
+        manual_lines.append("| users | * | 依 SKIP_STEPS 設定不搬移：本機帳號請在新主機人工建立 |")
+    else:
+        ext = read_json(conv / "users_external.json", []) or []
+        if ext:
+            manual_lines.append(f"| users | （{len(ext)} 個） | LDAP/SAML 帳號不建立本機帳號，登入時自動建立 |")
 
     lines += ["", f"## 人工處理項目（{len(manual_lines)}）", "", "| 類別 | 物件 | 說明 |", "|---|---|---|"]
     lines += manual_lines or ["| - | - | 無 |"]
     lines += ["", f"## 警告（{len(warn_lines)}）", "", "| 類別 | 物件 | 說明 |", "|---|---|---|"]
     lines += warn_lines or ["| - | - | 無 |"]
     lines += ["", "## 下一步", "",
-              "1. 處理上面的人工項目（安裝 app、設定 LDAP bind 密碼）",
+              "1. 處理上面的人工項目（安裝 app、帳號與驗證設定）；擁有者在新主機不存在的物件，import 時會改由 nobody 擁有",
               "2. `python splunk_migrate.py import`（dry-run）確認預計動作",
               "3. `python splunk_migrate.py import --apply`",
               "4. 匯入後建議重新啟動新主機的 Splunk，讓 conf 類設定（props / transforms / inputs）完整生效",
@@ -100,9 +107,14 @@ def import_report(res: Results, *, apply: bool, overwrite: bool) -> str:
     dropped = [i for i in res.items if i["dropped"]]
     lines += ["", f"## 目標端不接受、已丟棄的欄位（{len(dropped)}）", "", "| 類別 | 物件 | 欄位 |", "|---|---|---|"]
     lines += [f"| {i['kind']} | {_md_escape(i['target'])} | {_md_escape(', '.join(i['dropped']))} |" for i in dropped] or ["| - | - | 無 |"]
-    others = [i for i in res.items if i["action"] in {"manual", "skipped_missing_app"}]
+    others = [i for i in res.items if i["action"] in {"manual", "skipped_missing_app", "skipped_by_setting"}]
     lines += ["", f"## 略過與人工項目（{len(others)}）", "", "| 類別 | 物件 | 說明 |", "|---|---|---|"]
     lines += [f"| {i['kind']} | {_md_escape(i['target'])} | {_md_escape(i['detail'])} |" for i in others] or ["| - | - | 無 |"]
+    remapped = [i for i in res.items if i["action"] == "owner_remapped"]
+    lines += ["", f"## 擁有者改為 nobody（{len(remapped)}）", "",
+              "擁有者在新主機沒有帳號；帳號建立後如需還原，請在新主機手動調整權限。", "",
+              "| 類別 | 物件 | 說明 |", "|---|---|---|"]
+    lines += [f"| {i['kind']} | {_md_escape(i['target'])} | {_md_escape(i['detail'])} |" for i in remapped] or ["| - | - | 無 |"]
     return "\n".join(lines) + "\n"
 
 

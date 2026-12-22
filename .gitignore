@@ -4,6 +4,7 @@ exports/
 data/
 *.csv
 *.pem
+action-map.json
 
 # Python / uv
 .venv/

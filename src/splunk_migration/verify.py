@@ -12,14 +12,22 @@ from pathlib import Path
 from .catalog import KINDS
 from .client import SplunkClient, SplunkError
 from .handlers import kvstore
-from .records import entry_key, record_key
+from .records import entry_key, record_key, remap_missing_owner
 from .store import read_json
 from .transform import is_custom
 
 
-def verify(dst: SplunkClient, run_dir: Path) -> dict:
+def _target_users(dst: SplunkClient) -> set[str] | None:
+    try:
+        return {e["name"] for e in dst.list_entries(dst.svc("authentication/users"))}
+    except SplunkError:
+        return None
+
+
+def verify(dst: SplunkClient, run_dir: Path, skip_steps: frozenset[str] = frozenset()) -> dict:
     conv = run_dir / "converted"
     out: dict[str, dict] = {}
+    users_on_target = _target_users(dst)
     for kind in KINDS:
         records = read_json(conv / f"{kind.name}.json")
         if records is None:
@@ -36,6 +44,9 @@ def verify(dst: SplunkClient, run_dir: Path) -> dict:
         else:
             target = {entry_key(e) for e in entries}
             custom_target = {entry_key(e) for e in entries if is_custom(kind, e)}
+        if kind.acl and kind.style != "global":  # 與 import 相同：擁有者不存在時視為 nobody
+            for r in records:
+                remap_missing_owner(r, users_on_target)
         source = {record_key(r) for r in records}
         out[kind.name] = {
             "source": len(source),
@@ -68,9 +79,9 @@ def verify(dst: SplunkClient, run_dir: Path) -> dict:
     out["kvstore_counts"] = {"items": kv}
 
     # 使用者
-    users = read_json(conv / "users.json", []) or []
+    users = [] if "users" in skip_steps else read_json(conv / "users.json", []) or []
     if users:
-        names = {e["name"] for e in dst.list_entries(dst.svc("authentication/users"))}
+        names = users_on_target or set()
         src = {u["name"] for u in users}
         out["users"] = {"source": len(src), "present": len(src & names),
                         "missing": sorted(src - names), "target_only": []}

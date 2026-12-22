@@ -69,16 +69,18 @@ def cmd_check(settings: Settings, args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
-def _collect_sources(src: SplunkClient, hours: int, out_dir: Path, suffix: str = "") -> None:
+def _collect_sources(client: SplunkClient, hours: int, out_dir: Path, suffix: str = "",
+                     *, syslog_only: bool = False) -> None:
     """forwarder 與 syslog（udp:/tcp:）來源清單，各寫一份 CSV。"""
     from .sources import collect, collect_syslog, write_csv, write_syslog_csv
 
-    for title, fn, writer, name in (
+    jobs = [
         ("forwarder（splunktcp）", collect, write_csv, "sources"),
         ("syslog 等網路 input（udp:/tcp:）", collect_syslog, write_syslog_csv, "syslog_sources"),
-    ):
+    ]
+    for title, fn, writer, name in jobs[1:] if syslog_only else jobs:
         try:
-            rows = fn(src, hours)
+            rows = fn(client, hours)
             path = out_dir / f"{name}{suffix}.csv"
             writer(path, rows)
             print(f"  {title} 來源：{len(rows)} 筆 → {path}")
@@ -106,8 +108,14 @@ def cmd_transform(settings: Settings, args: argparse.Namespace) -> int:
     from .transform import transform_run
 
     run = resolve_run(settings.exports_dir, args.run)
-    summary = transform_run(run)
-    write_text_bom(run / "report.md", transform_report(run))
+    from .action_map import load_action_map
+
+    action_map = load_action_map(settings.action_map_file)
+    if action_map:
+        pairs = ", ".join(f"{k} → {v['to']}" for k, v in action_map.items())
+        print(f"套用 alert action 對照檔 {settings.action_map_file}：{pairs}")
+    summary = transform_run(run, action_map)
+    write_text_bom(run / "report.md", transform_report(run, settings.skip_steps))
     for k, v in summary.items():
         print(f"  {k}: {v}")
     print(f"報告：{run / 'report.md'}")
@@ -143,7 +151,7 @@ def cmd_verify(settings: Settings, args: argparse.Namespace) -> int:
 
     run = resolve_run(settings.exports_dir, args.run)
     with _connect(_dst(settings)) as dst:
-        result = verify(dst, run)
+        result = verify(dst, run, settings.skip_steps)
     out = run / f"verify-{timestamp()}.md"
     write_text_bom(out, verify_report(result))
     clean = is_clean(result)
@@ -152,9 +160,28 @@ def cmd_verify(settings: Settings, args: argparse.Namespace) -> int:
 
 
 def cmd_sources(settings: Settings, args: argparse.Namespace) -> int:
+    ts = timestamp()
     print(f"近 {args.hours} 小時仍送資料到舊主機的來源：")
     with _connect(_src(settings)) as src:
-        _collect_sources(src, args.hours, settings.exports_dir, suffix=f"-{timestamp()}")
+        _collect_sources(src, args.hours, settings.exports_dir, suffix=f"-{ts}")
+    if args.target:
+        print(f"近 {args.hours} 小時已送到新主機的 syslog 來源：")
+        with _connect(_dst(settings)) as dst:
+            _collect_sources(dst, args.hours, settings.exports_dir, suffix=f"-target-{ts}", syslog_only=True)
+    return 0
+
+
+def cmd_apps(settings: Settings, args: argparse.Namespace) -> int:
+    from .apps import inventory, render
+
+    with _connect(_src(settings)) as src, _connect(_dst(settings)) as dst:
+        inv = inventory(src, dst)
+    out = settings.exports_dir / f"apps-{timestamp()}.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    write_text_bom(out, render(inv))
+    missing = [n for n in inv["used"] if n not in inv["dst_actions"]]
+    print(f"舊主機 alert 使用 {len(inv['used'])} 種非內建 action；新主機沒有的：{', '.join(missing) or '無'}")
+    print(f"報告：{out}")
     return 0
 
 
@@ -213,6 +240,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("sources", help="列出近期仍送資料到舊主機的 forwarder 與 syslog 來源（唯讀）")
     sp.add_argument("--hours", type=int, default=1)
+    sp.add_argument("--target", action="store_true", help="另外列出已送到新主機的 syslog 來源")
+
+    sub.add_parser("apps", help="比對兩台主機的 app 與 alert action（兩邊都只讀）")
 
     sp = sub.add_parser("cutover", help="切換日：在新主機啟用 alerts 與 inputs（預設 dry-run）")
     sp.add_argument("--run")
@@ -223,7 +253,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 COMMANDS = {
     "check": cmd_check, "export": cmd_export, "transform": cmd_transform, "import": cmd_import,
-    "verify": cmd_verify, "sources": cmd_sources, "cutover": cmd_cutover,
+    "verify": cmd_verify, "sources": cmd_sources, "cutover": cmd_cutover, "apps": cmd_apps,
 }
 
 

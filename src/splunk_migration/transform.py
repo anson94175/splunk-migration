@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from .action_map import apply_action_map, target_actions
 from .catalog import (
     BUILTIN_ALERT_ACTIONS,
     BUILTIN_INDEXES,
@@ -21,7 +22,7 @@ from .store import read_json, write_json
 SYSTEM_OWNERS = {"nobody", "admin", "splunk-system-user"}
 INDEX_PATH_KEYS = {"homePath", "coldPath", "thawedPath", "tstatsHomePath", "summaryHomePath", "coldToFrozenDir"}
 INDEX_DEFAULT_DIRS = {"homePath": "db", "coldPath": "colddb", "thawedPath": "thaweddb"}
-PY2_VERSIONS ={"python", "python2", "python2.7"}
+PY2_VERSIONS = {"python", "python2", "python2.7"}
 
 
 # ---------------------------------------------------------------------------
@@ -73,11 +74,12 @@ def rule_indexes(rec: dict) -> None:
                     rec["warnings"].append(f"{key} 原本是自訂路徑 `{val}`，新主機改用預設 `{default}`")
 
 
-def rule_savedsearches(rec: dict) -> None:
+def rule_savedsearches(rec: dict, known_actions: set[str] | frozenset[str] = frozenset()) -> None:
+    """known_actions：對照檔指定的目標 action（已確認新主機有），不再警告。"""
     c = rec["content"]
     for key, val in c.items():
         m = re.fullmatch(r"action\.([^.]+)", key)
-        if m and to_bool(val) and m.group(1) not in BUILTIN_ALERT_ACTIONS:
+        if m and to_bool(val) and m.group(1) not in BUILTIN_ALERT_ACTIONS | set(known_actions):
             rec["warnings"].append(f"使用自訂 alert action `{m.group(1)}`，新主機必須先安裝提供它的 app")
     if to_bool(c.get("action.script")) or c.get("action.script.filename"):
         rec["warnings"].append("使用 script alert action（已在 10.x 淘汰），請改寫為 custom alert action")
@@ -150,7 +152,8 @@ def resolve_owner(rec: dict, known_users: set[str]) -> None:
         rec["warnings"].append("原本是私人物件，改為 app 層級分享")
 
 
-def transform_entries(kind: Kind, entries: list[dict], defaults: dict | None, known_users: set[str]) -> tuple[list[dict], int]:
+def transform_entries(kind: Kind, entries: list[dict], defaults: dict | None, known_users: set[str],
+                      action_map: dict | None = None) -> tuple[list[dict], int]:
     records: list[dict] = []
     skipped = 0
     for entry in entries:
@@ -169,7 +172,10 @@ def transform_entries(kind: Kind, entries: list[dict], defaults: dict | None, kn
             rec["app"] = ""
             rec["sharing"] = "system"
         rule_common(rec)
-        if kind.name in RULES:
+        if kind.name == "savedsearches":
+            apply_action_map(rec, action_map)
+            rule_savedsearches(rec, target_actions(action_map))
+        elif kind.name in RULES:
             RULES[kind.name](rec)
         resolve_owner(rec, known_users)
         records.append(rec)
@@ -184,7 +190,7 @@ def known_users_from_raw(raw: Path) -> set[str]:
     return {u["name"] for u in users}
 
 
-def transform_run(run_dir: Path) -> dict:
+def transform_run(run_dir: Path, action_map: dict | None = None) -> dict:
     from .handlers import auth, kvstore, lookups, users
 
     raw = run_dir / "raw"
@@ -198,7 +204,7 @@ def transform_run(run_dir: Path) -> dict:
         if entries is None:
             continue
         defaults = read_json(raw / "_defaults" / f"{kind.name}.json")
-        records, skipped = transform_entries(kind, entries, defaults, known)
+        records, skipped = transform_entries(kind, entries, defaults, known, action_map)
         write_json(conv / f"{kind.name}.json", records)
         summary[kind.name] = {"total": len(entries), "custom": len(records), "skipped_builtin": skipped}
 

@@ -21,12 +21,13 @@ check → export → transform →（人工項目）→ import → verify → �
 | `transform` | 不連線 | 篩選、轉換，產生 `report.md` 與 `cutover-confirm.txt` |
 | `import` | 新主機 | 預設 dry-run；`--apply` 才寫入 |
 | `verify` | 新主機（只讀） | 比對缺少項目、只存在目標端的項目、KV 筆數 |
-| `sources` | 舊主機（唯讀） | 列出近期仍送資料到舊主機的 forwarder 與 syslog 送方，寫到 `exports/sources-<時間>.csv`、`exports/syslog_sources-<時間>.csv` |
+| `sources` | 舊主機（唯讀） | 列出近期仍送資料到舊主機的 forwarder 與 syslog 送方，寫到 `exports/sources-<時間>.csv`、`exports/syslog_sources-<時間>.csv`；加 `--target` 另外列出已送到新主機的 syslog 送方 |
 | `cutover` | 新主機 | 啟用 alerts / inputs；`--rollback` 反向停用 |
+| `apps` | 新舊兩台（只讀） | 比對兩台的 app 版本與 alert action 參數 key，寫到 `exports/apps-<時間>.md`（參數值已遮蔽） |
 
 ## 工作機準備（Windows PowerShell）
 
-工作機**只需要 Python 3.11 以上和 git**。這個工具只使用 Python 標準函式庫，不需要 uv、虛擬環境或 `pip install`，也不會從網路下載任何套件。工作機要能連到新舊主機的管理埠（預設 8089）。
+工作機**只需要 Python 3.11 以上**（不需要 git，也不需要上網）。這個工具只使用 Python 標準函式庫，不需要 uv、虛擬環境或 `pip install`，也不會從網路下載任何套件。工作機要能連到新舊主機的管理埠（預設 8089）。
 
 1. 確認 Python 版本：
 
@@ -34,29 +35,31 @@ check → export → transform →（人工項目）→ import → verify → �
    python --version     # 3.11 以上
    ```
 
-2. 取得程式：
+2. 取得程式（工作機不能上網時）：在開發機 `git pull`，再把整個 `splunk-migration` 資料夾複製到工作機。建議把程式和資料分開放，例如：
 
-   ```powershell
-   git clone https://github.com/anson94175/splunk-migration.git
-   cd splunk-migration
+   ```text
+   D:\splunk\splunk-migration\        ← 程式（每次更新整個覆蓋）
+   D:\splunk\splunk-migration-data\   ← .env、action-map.json、exports\（只留在工作機）
    ```
 
-3. 建立設定檔，並依照裡面的說明填寫：
+3. 在資料資料夾建立設定檔，並依照裡面的說明填寫：
 
    ```powershell
-   Copy-Item .env.example .env
+   cd D:\splunk\splunk-migration-data
+   Copy-Item ..\splunk-migration\.env.example .env
    notepad .env
    ```
 
-4. 測試連線：
+4. 在資料資料夾定義簡寫，並測試連線：
 
    ```powershell
-   python splunk_migrate.py check
+   function sm { python ..\splunk-migration\splunk_migrate.py @args }
+   sm check
    ```
 
-之後所有指令都在專案根目錄用 `python splunk_migrate.py <指令>` 執行。
+之後所有指令都在資料資料夾執行（`.env`、`action-map.json`、`exports\` 都以目前資料夾為準）。下文的 `python splunk_migrate.py <指令>` 等同 `sm <指令>`。
 
-**更新程式**：`git pull`
+**更新程式**：在開發機 `git pull` 後，用新的程式資料夾整個覆蓋工作機上的舊資料夾，例如 `robocopy <來源>\splunk-migration D:\splunk\splunk-migration /MIR /XD .git .venv`。資料資料夾不用動。
 
 **新主機的 TLS 憑證**：沒有設定 `DST_CA_BUNDLE` 時，會用 **Windows 憑證存放區** 驗證新主機的憑證。如果公司 CA 已經安裝在 Windows 上，就不需要另外指定。
 
@@ -84,7 +87,9 @@ python splunk_migrate.py transform
 打開 `exports\<時間>\report.md`，依序處理：
 
 - **App / TA**：工具不會搬 app。請先到 Splunkbase 下載相容 10.6 的版本，裝到新主機；自行開發的 app 要先改成 Python 3。新主機上沒有的 app，它底下的物件在 import 時會被略過。
-- **LDAP**：bind 密碼匯不出來，請在 `.env` 設定 `LDAP_BIND_PASSWORD_<STRATEGY>`。
+- **app 比對**：執行 `python splunk_migrate.py apps`，確認 alert 用到的 action 在新主機都有。
+- **alert action 換成別的 app**（例如 mattermost 改用 Better Webhook）：依 `apps-*.md` 的參數 key，把程式資料夾的 `action-map.example.json` 複製成 `action-map.json` 並修改，再重跑 `transform`。報告的警告欄會列出「已改寫為 …」。
+- **帳號與 LDAP**：在 `.env` 設定 `SKIP_STEPS=users,auth`，工具就不碰本機帳號和 LDAP / SAML 設定，改由人工處理。沒有設定時，LDAP bind 密碼匯不出來，請在 `.env` 設定 `LDAP_BIND_PASSWORD_<STRATEGY>`。
 - **SAML**：IdP 端的 ACS URL 會跟著新主機改變，請手動設定。
 - **警告**：Python 2 腳本、自訂 JavaScript、HTML dashboard、自訂 alert action、SHA-1 憑證等。
 
@@ -97,6 +102,7 @@ python splunk_migrate.py import --apply
 python splunk_migrate.py verify
 ```
 
+- 擁有者在新主機上沒有帳號的物件，會改由 `nobody` 擁有（私人物件改為 app 分享），並列在匯入報告的「擁有者改為 nobody」。帳號建好後如需還原，請手動調整。
 - 新建立的使用者帳號會拿到隨機的暫時密碼，第一次登入時必須更改。暫時密碼只會寫進 `exports\<時間>\users-temp-passwords.csv`，發送給使用者後請刪除這個檔案。
 - 可以用 `--only savedsearches,views` 只處理指定的類別。
 - 演練完不需要清空新主機。
@@ -125,7 +131,7 @@ python splunk_migrate.py verify
 
 1. 編輯 `exports\<時間>\cutover-confirm.txt`：確認新主機上的路徑或腳本沒問題後，把要啟用的 monitor / script input 那一行開頭的 `# ` 刪掉。
 2. 把 DNS 別名改指向新主機。
-3. 啟用新主機上的 alerts 和 inputs：
+3. 啟用新主機上的 alerts 和 inputs（包含 `udp://514` 這類網路 input）：
 
    ```powershell
    python splunk_migrate.py cutover            # dry-run
@@ -139,6 +145,28 @@ python splunk_migrate.py verify
    ```powershell
    python splunk_migrate.py sources --hours 1
    ```
+
+### syslog 設備（UDP 514）
+
+網路設備的 syslog 目的地通常直接設成 IP，DNS 切換不會讓它們改送。做法是先用新主機自己的 IP 接收，順利後再接手舊 IP：
+
+1. 新主機（Windows）開放防火牆 UDP 514 入站（以系統管理員執行）：
+
+   ```powershell
+   New-NetFirewallRule -DisplayName "Splunk syslog UDP 514" -Direction Inbound -Protocol UDP -LocalPort 514 -Action Allow
+   ```
+
+2. `cutover --apply` 之後，新主機開始監聽 `udp://514`。
+3. 依 `syslog_sources.csv` 的設備清單，逐台把 syslog 目的地改成新主機 IP。
+4. 追蹤進度：
+
+   ```powershell
+   python splunk_migrate.py sources --hours 1 --target
+   ```
+
+   `syslog_sources-<時間>.csv` 是還在送到舊主機的設備，`syslog_sources-target-<時間>.csv` 是已經送到新主機的設備。
+
+5. 全部確認後，舊主機下線，再把舊 IP 接手到新主機（人工作業）。
 
 > 舊主機的 alerts **不會被停用**（工具不修改舊主機）。所以在舊主機下線之前，同一個 alert 可能會在兩台主機上重複觸發。
 
@@ -165,7 +193,8 @@ python splunk_migrate.py cutover --rollback --apply
 | data models、dashboards、nav、panels | 以目標端 `_new` 定義的欄位過濾，被丟掉的欄位列在匯入報告中 |
 | saved searches / alerts | 一律以停用狀態匯入 |
 | inputs | 一律以停用狀態匯入；HEC token 值保留不變 |
-| ACL | 還原 owner、sharing、讀寫權限；擁有者帳號已不存在的物件改由 `nobody` 擁有 |
+| ACL | 還原 owner、sharing、讀寫權限；擁有者在舊主機已不存在，或在新主機沒有帳號的物件，改由 `nobody` 擁有 |
+| alert action | 依 `action-map.json` 把舊 action 改寫成新 action（例如 mattermost → Better Webhook）；沒有對照檔就原樣搬移 |
 
 「自訂物件」的判斷方式：REST 回應中 `eai:acl.removable = true` 的物件，也就是在 local 層定義的物件。index 和 role 則以名稱排除內建項目。
 
@@ -174,7 +203,7 @@ python splunk_migrate.py cutover --rollback --apply
 - **在 local 覆寫 app 預設值的物件**（例如修改某個 TA 內建 sourcetype 的設定）：REST 回應中這類物件的 `removable` 會是 false，所以會被當成內建物件略過。請對照 `report.md` 的 app 清單，人工確認。
 - **lookup 寫入**用的是 `makeresults format=csv`。單批大小由 `LOOKUP_CHUNK_BYTES` 控制，請在演練時確認大型 lookup 的筆數正確（`verify` 只比對檔案是否存在）。`.gz` / `.kmz` 這類 lookup 請人工複製。Splunk 隨附的 `geo_countries.kmz`、`geo_us_states.kmz` 會自動略過。
 - **forwarder 連線來源**：接收端只看得到「誰連進來」，看不到 forwarder 設定的目的地是 FQDN 還是 IP。所以要在切換後執行 `sources` 找出漏網的 forwarder。
-- **syslog（udp/tcp 網路 input）**：網路設備的 syslog 目的地通常直接設成 IP，DNS 切換不會讓它們改送到新主機。請依 `syslog_sources.csv` 決定要接手舊主機的 IP，還是逐台修改設備設定。另外，Linux 上以非 root 執行的 Splunk 預設無法監聽 1024 以下的 port（例如 UDP 514）。
+- **syslog（udp/tcp 網路 input）**：網路設備的 syslog 目的地通常直接設成 IP，DNS 切換不會讓它們改送到新主機。請依「syslog 設備（UDP 514）」一節逐台切換。Windows 上的 Splunk 可以直接監聽 UDP 514，但要記得開放防火牆。
 - **conf 類設定**（props、transforms、inputs）透過 REST 寫入後，有些需要重新啟動 Splunk 才會完整生效。
 
 ## 開發

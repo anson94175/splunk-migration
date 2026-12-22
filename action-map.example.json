@@ -1,0 +1,10 @@
+{
+  "_comment": "複製成 action-map.json（放在執行指令的資料夾）後，依 `apps` 指令產生的 apps-*.md 修改 key 名稱。{param.xxx} 代入舊 alert 的 action.<來源>.param.xxx；{param.xxx|json} 以 JSON 字串代入；沒有 {} 的樣板是固定值。",
+  "mattermost": {
+    "to": "better_webhook",
+    "params": {
+      "param.url": "{param.webhook_url}",
+      "param.body_format": "{\"text\": {param.message|json}}"
+    }
+  }
+}

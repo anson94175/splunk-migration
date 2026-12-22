@@ -53,6 +53,8 @@ class Settings:
     lookup_chunk_bytes: int
     kv_batch_size: int
     exports_dir: Path
+    skip_steps: frozenset[str] = frozenset()  # import 不處理的步驟，例如 users、auth
+    action_map_file: Path = Path("action-map.json")  # alert action 對照檔
 
 
 def _truthy(value: str | None, default: bool) -> bool:
@@ -122,7 +124,20 @@ def load_settings(env_file: str | os.PathLike | None = ".env") -> Settings:
         lookup_chunk_bytes=int(os.environ.get("LOOKUP_CHUNK_BYTES", "100000")),
         kv_batch_size=int(os.environ.get("KV_BATCH_SIZE", "500")),
         exports_dir=Path(os.environ.get("EXPORTS_DIR", "exports")),
+        skip_steps=parse_skip_steps(os.environ.get("SKIP_STEPS", "")),
+        action_map_file=Path(os.environ.get("ACTION_MAP_FILE", "action-map.json")),
     )
+
+
+SKIPPABLE_STEPS = {"users", "auth"}
+
+
+def parse_skip_steps(value: str) -> frozenset[str]:
+    steps = frozenset(s.strip().lower() for s in value.split(",") if s.strip())
+    unknown = steps - SKIPPABLE_STEPS
+    if unknown:
+        raise ConfigError(f"SKIP_STEPS 只能是 {', '.join(sorted(SKIPPABLE_STEPS))}，收到：{', '.join(sorted(unknown))}")
+    return steps
 
 
 def ldap_bind_password(strategy: str) -> str | None:

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ..catalog import BUILTIN_LOOKUP_FILES
 from ..client import SplunkClient, SplunkError
-from ..records import make_record, ns_owner
+from ..records import make_record, ns_owner, remap_missing_owner
 from ..results import Results
 from ..store import read_json, safe_filename, write_json
 from ..transform import resolve_owner
@@ -116,7 +116,8 @@ def build_spl(chunk: str, filename: str, append: bool) -> str:
 
 
 def import_(dst: SplunkClient, run_dir: Path, res: Results, *, apply: bool, overwrite: bool,
-            chunk_bytes: int, target_apps: set[str]) -> None:
+            chunk_bytes: int, target_apps: set[str],
+            users_on_target: set[str] | None = None) -> None:
     from ..acl import apply_acl
 
     records = read_json(run_dir / "converted" / "lookups.json", []) or []
@@ -129,6 +130,9 @@ def import_(dst: SplunkClient, run_dir: Path, res: Results, *, apply: bool, over
         if rec["app"] not in target_apps:
             res.add("lookups", target, "skipped_missing_app", f"目標端沒有 app `{rec['app']}`")
             continue
+        note = remap_missing_owner(rec, users_on_target)
+        if note:
+            res.add("lookups", target, "owner_remapped", note)
         text = (run_dir / "raw" / rec["file"]).read_text(encoding="utf-8")
         owner = ns_owner(rec)
         exists = (rec["app"], rec["name"]) in existing

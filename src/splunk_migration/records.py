@@ -52,6 +52,22 @@ def entry_key(entry: dict) -> tuple[str, str, str]:
     return (acl.get("app") or "", entry["name"], owner)
 
 
+def remap_missing_owner(rec: dict, target_users: set[str] | None) -> str:
+    """擁有者在目標端不存在時改由 nobody 擁有（私人物件改為 app 分享）。
+
+    回傳說明文字；沒有變更時回傳空字串。target_users 為 None 表示不檢查。
+    """
+    owner = rec.get("owner") or "nobody"
+    if target_users is None or owner in {"nobody", "splunk-system-user"} or owner in target_users:
+        return ""
+    rec["owner"] = "nobody"
+    note = f"擁有者 `{owner}` 在新主機不存在，改由 nobody 擁有"
+    if rec.get("sharing") == "user":
+        rec["sharing"] = "app"
+        note += "（私人物件改為 app 分享）"
+    return note
+
+
 def label(rec: dict) -> str:
     who = f"@{rec['owner']}" if rec.get("sharing") == "user" else ""
     return f"{rec.get('app') or '-'}/{rec['name']}{who}"
