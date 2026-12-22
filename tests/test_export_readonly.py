@@ -1,31 +1,30 @@
-"""整段 export 對舊主機只發出 GET 與唯讀搜尋。"""
-
-import httpx
+﻿"""整段 export 對舊主機只發出 GET 與唯讀搜尋。"""
 
 from splunk_migration.exporter import export_all
 from splunk_migration.sources import collect, is_ip
 from splunk_migration.store import read_json
 
 from .conftest import SRC, entry, feed
+from .fake_http import response
 
 
 def test_export_only_reads_source(router, src, tmp_path):
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request):
         path = request.url.path
         if path.endswith("/search/jobs/export"):
-            return httpx.Response(200, text="host,owner\nweb01,ops\n")
+            return response(200, text="host,owner\nweb01,ops\n")
         if path.endswith("/storage/collections/config"):
-            return httpx.Response(200, json=feed([entry("assets")]))
+            return response(200, json=feed([entry("assets")]))
         if "/storage/collections/data/" in path:
-            return httpx.Response(200, json=[{"_key": "1", "ip": "10.0.0.1"}])
+            return response(200, json=[{"_key": "1", "ip": "10.0.0.1"}])
         if path.endswith("/data/lookup-table-files"):
-            return httpx.Response(200, json=feed([entry("hosts.csv"), entry("geo.kmz")]))
+            return response(200, json=feed([entry("hosts.csv"), entry("geo.kmz")]))
         if path.endswith("/configs/conf-savedsearches"):
-            return httpx.Response(200, json=feed([entry("r1", {"search": "x"}),
+            return response(200, json=feed([entry("r1", {"search": "x"}),
                                                   entry("default", {"alert.track": "0"}, app="system")]))
         if path.endswith("/configs/conf-props"):
-            return httpx.Response(500, json={"messages": [{"type": "ERROR", "text": "boom"}]})
-        return httpx.Response(200, json=feed([]))
+            return response(500, json={"messages": [{"type": "ERROR", "text": "boom"}]})
+        return response(200, json=feed([]))
 
     router.route(host="src.example").mock(side_effect=handler)
     result = export_all(src, tmp_path, log=lambda _: None)

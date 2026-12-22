@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import argparse
 import sys
+import urllib.error
 from pathlib import Path
-
-import httpx
 
 from . import __version__
 from .client import SplunkClient, SplunkError
@@ -50,7 +49,7 @@ def cmd_check(settings: Settings, args: argparse.Namespace) -> int:
                 ok = ok and admin_ok
                 if not ver_ok:
                     print("     （版本不符只是警告，確認無誤可繼續）")
-        except (SplunkError, httpx.HTTPError) as e:
+        except (SplunkError, urllib.error.URLError, OSError) as e:
             print(f"[!!] {label} 連線或登入失敗：{e}")
             ok = False
     return 0 if ok else 1
@@ -224,6 +223,10 @@ def main(argv: list[str] | None = None) -> int:
     except (ConfigError, FileNotFoundError) as e:
         print(f"錯誤：{e}")
         return 2
+    except urllib.error.URLError as e:
+        print(f"連線失敗：{e.reason}")
+        print("請檢查 URL、8089 埠是否可連，以及 TLS 設定（SRC_VERIFY_TLS / DST_CA_BUNDLE）")
+        return 3
 
 
 if __name__ == "__main__":

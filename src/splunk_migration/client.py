@@ -1,6 +1,6 @@
-"""Splunk REST API 用戶端。
+﻿"""Splunk REST API 用戶端。
 
-- 一律 trust_env=False：連 Splunk 不走任何 proxy，也不讀 HTTP(S)_PROXY。
+- 只用標準函式庫（見 transport.py）；連 Splunk 一律不走任何 proxy，也不讀 HTTP(S)_PROXY。
 - read_only=True（舊主機）時，只允許 GET，以及登入、搜尋 export 這兩種 POST；
   其他任何寫入一律拋出 ReadOnlyViolation，從程式層面保證不改舊主機的設定。
 - 搜尋端點依版本自動選擇：9.x 以前用 v1（8.0.2 沒有 v2），之後用 v2（10.x 預設停用 v1）。
@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import json
 from typing import Any, Self
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
-import httpx
+from .transport import URL, Request, Response, Transport, UrllibTransport
 
 
 class SplunkError(RuntimeError):
@@ -32,7 +32,7 @@ def q(value: str) -> str:
 
 
 def to_form_value(value: Any) -> Any:
-    """REST 表單值：布林轉 1/0、None 轉空字串、list 保留（httpx 會展開成重複欄位）。"""
+    """REST 表單值：布林轉 1/0、None 轉空字串、list 保留（urlencode(doseq=True) 會展開成重複欄位）。"""
     if isinstance(value, bool):
         return "1" if value else "0"
     if value is None:
@@ -54,7 +54,7 @@ class SplunkClient:
         verify: bool | str = True,
         read_only: bool = False,
         timeout: float = 300.0,
-        transport: httpx.BaseTransport | None = None,
+        transport: Transport | None = None,
         label: str = "splunk",
     ):
         self.base_url = base_url.rstrip("/")
@@ -64,13 +64,8 @@ class SplunkClient:
         self.label = label
         self.version: str | None = None
         self.server_name: str | None = None
-        self._http = httpx.Client(
-            base_url=self.base_url,
-            verify=verify,
-            timeout=timeout,
-            trust_env=False,
-            transport=transport,
-        )
+        self.headers: dict[str, str] = {"User-Agent": "splunk-migration"}
+        self._transport: Transport = transport or UrllibTransport(verify, timeout)
 
     # ---- 生命週期 -------------------------------------------------------
     def __enter__(self) -> Self:
@@ -80,7 +75,8 @@ class SplunkClient:
         self.close()
 
     def close(self) -> None:
-        self._http.close()
+        """urllib 每次請求各自連線，沒有需要釋放的資源；保留介面相容。"""
+        self.headers.pop("Authorization", None)
 
     def login(self) -> None:
         r = self._request(
@@ -89,7 +85,7 @@ class SplunkClient:
             data={"username": self.username, "password": self._password, "output_mode": "json"},
         )
         key = r.json()["sessionKey"]
-        self._http.headers["Authorization"] = f"Splunk {key}"
+        self.headers["Authorization"] = f"Splunk {key}"
         info = self.get_json("/services/server/info")["entry"][0]["content"]
         self.version = str(info.get("version", ""))
         self.server_name = info.get("serverName")
@@ -134,10 +130,18 @@ class SplunkClient:
         data: dict[str, Any] | None = None,
         content: bytes | None = None,
         headers: dict[str, str] | None = None,
-    ) -> httpx.Response:
+    ) -> Response:
         if self.read_only and not self._allowed_when_read_only(method, path):
             raise ReadOnlyViolation(f"{self.label} 為唯讀，拒絕 {method} {path}")
-        r = self._http.request(method, path, params=params, data=data, content=content, headers=headers)
+        url = self.base_url + path
+        if params:
+            url += "?" + urlencode(params, doseq=True)
+        hdrs = {**self.headers, **(headers or {})}
+        body = content or b""
+        if data is not None:
+            body = urlencode(data, doseq=True).encode("utf-8")
+            hdrs.setdefault("Content-Type", "application/x-www-form-urlencoded")
+        r = self._transport.send(Request(method, URL(url), hdrs, body))
         if r.status_code >= 400:
             raise SplunkError(r.status_code, _error_message(r), path)
         return r
@@ -213,7 +217,7 @@ class SplunkClient:
         return results
 
 
-def _json_or_none(r: httpx.Response) -> Any:
+def _json_or_none(r: Response) -> Any:
     if not r.content:
         return None
     try:
@@ -222,7 +226,7 @@ def _json_or_none(r: httpx.Response) -> Any:
         return None
 
 
-def _error_message(r: httpx.Response) -> str:
+def _error_message(r: Response) -> str:
     try:
         body = r.json()
         msgs = body.get("messages") if isinstance(body, dict) else None

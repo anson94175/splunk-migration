@@ -1,3 +1,10 @@
+import io
+import ssl
+import urllib.error
+import urllib.request
+from email.message import Message
+from urllib.parse import parse_qs
+
 import pytest
 
 from splunk_migration.client import (
@@ -6,18 +13,54 @@ from splunk_migration.client import (
     SplunkError,
     to_form_value,
 )
+from splunk_migration.transport import URL, Request, UrllibTransport, make_ssl_context
 
 from .conftest import DST, SRC
 
 
 def test_login_sets_session_and_version(router, src):
     assert src.version == "8.0.2"
-    assert src._http.headers["Authorization"] == "Splunk sess"
+    assert router.calls.last.request.headers["Authorization"] == "Splunk sess"
+    login = router.calls[0].request
+    assert login.headers["Content-Type"] == "application/x-www-form-urlencoded"
+    assert parse_qs(login.content.decode()) == {"username": ["admin"], "password": ["x"], "output_mode": ["json"]}
 
 
-def test_never_uses_proxy_env(router):
-    c = SplunkClient(SRC, "a", "b")
-    assert c._http.trust_env is False
+def test_never_uses_proxy(monkeypatch):
+    """即使環境變數設了公司 proxy，連 Splunk 也不走 proxy。"""
+    monkeypatch.setenv("HTTPS_PROXY", "http://10.101.175.201:8080")
+    def proxy_handlers(opener):
+        return [h for h in opener.handlers if isinstance(h, urllib.request.ProxyHandler) and h.proxies]
+
+    # 對照組：urllib 預設會讀 HTTPS_PROXY
+    assert proxy_handlers(urllib.request.build_opener())
+    # 本工具的 transport：完全沒有會走 proxy 的 handler
+    assert proxy_handlers(UrllibTransport().opener) == []
+
+
+def test_tls_contexts(tmp_path):
+    assert make_ssl_context(True).verify_mode == ssl.CERT_REQUIRED
+    insecure = make_ssl_context(False)
+    assert insecure.verify_mode == ssl.CERT_NONE and insecure.check_hostname is False
+    with pytest.raises((FileNotFoundError, ssl.SSLError, OSError)):
+        make_ssl_context(str(tmp_path / "missing.pem"))
+
+
+def test_list_values_become_repeated_fields(router, dst):
+    route = router.post(f"{DST}/services/authentication/users").respond(json={})
+    dst.post("/services/authentication/users", {"name": "a", "roles": ["power", "user"], "force_change_pass": True})
+    sent = parse_qs(route.calls.last.request.content.decode())
+    assert sent["roles"] == ["power", "user"] and sent["force_change_pass"] == ["1"]
+
+
+def test_transport_converts_http_errors(monkeypatch):
+    def fake_open(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 404, "Not Found", Message(), io.BytesIO(b'{"messages":[]}'))
+
+    t = UrllibTransport()
+    monkeypatch.setattr(t.opener, "open", fake_open)
+    r = t.send(Request("GET", URL(f"{DST}/services/x"), {}, b""))
+    assert r.status_code == 404 and r.json() == {"messages": []}
 
 
 def test_source_is_read_only(router, src):

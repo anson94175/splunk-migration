@@ -52,7 +52,8 @@ def write_json(path: Path, obj: Any) -> None:
 def read_json(path: Path, default: Any = None) -> Any:
     if not path.is_file():
         return default
-    return json.loads(path.read_text(encoding="utf-8"))
+    # utf-8-sig：接受帶 BOM 的檔案（例如以 Windows 記事本 / PowerShell 5.1 編輯過）
+    return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
 def write_text_bom(path: Path, text: str) -> None:

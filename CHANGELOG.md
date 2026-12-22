@@ -7,8 +7,18 @@
 
 ## [Unreleased]
 
+### Added
+- `splunk_migrate.py` 免安裝啟動檔：工作機只要有 Python 3.11 以上，就能用 `python splunk_migrate.py <指令>` 執行。
+
 ### Changed
 - 最低 Python 版本從 3.13 降到 3.11（`.python-version` 改為 3.11），讓連不到 Python 下載點的工作機可以直接使用本機已安裝的 Python 3.11。
+- 執行期改為**零第三方依賴**：`httpx` 換成標準函式庫的 `urllib` 加 `ssl`，`python-dotenv` 換成內建的 `.env` 解析器。
+- 新主機沒有設定 `DST_CA_BUNDLE` 時，改用作業系統的憑證存放區（Windows 憑證存放區）驗證 TLS，原本用的是 certifi 內建的公開 CA。
+- 連線失敗（例如 TLS 驗證失敗、連線被拒）時，顯示清楚的錯誤訊息，不再印出 traceback。
+- 讀取 JSON 時接受帶 BOM 的檔案。
+
+### Removed
+- 執行期依賴 `httpx`、`python-dotenv`，以及開發依賴 `respx`。
 
 ## [0.1.0] - 2026-12-22
 

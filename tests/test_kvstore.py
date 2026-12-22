@@ -1,10 +1,11 @@
-import json
+﻿import json
 
 from splunk_migration.handlers import kvstore
 from splunk_migration.results import Results
 from splunk_migration.store import write_json
 
 from .conftest import DST, SRC
+from .fake_http import response
 
 DATA = f"{DST}/servicesNS/nobody/search/storage/collections/data/assets"
 
@@ -22,9 +23,9 @@ DOCS = [{"_key": str(i), "_user": "nobody", "ip": f"10.0.0.{i}"} for i in range(
 def test_fetch_all_paginates(router, src):
     route = router.get(f"{SRC}/servicesNS/nobody/search/storage/collections/data/assets")
     route.side_effect = [
-        __import__("httpx").Response(200, json=DOCS[:2]),
-        __import__("httpx").Response(200, json=DOCS[2:4]),
-        __import__("httpx").Response(200, json=DOCS[4:]),
+        response(200, json=DOCS[:2]),
+        response(200, json=DOCS[2:4]),
+        response(200, json=DOCS[4:]),
     ]
     assert kvstore.fetch_all(src, "search", "assets", page=2) == DOCS
     assert route.call_count == 3
@@ -48,8 +49,8 @@ def test_overwrite_clears_then_writes(router, dst, tmp_path):
     """--overwrite：先清空目標 collection，再完整寫入。"""
     setup_run(tmp_path, DOCS)
     order = []
-    router.delete(DATA).mock(side_effect=lambda r: order.append("delete") or __import__("httpx").Response(200))
-    router.post(f"{DATA}/batch_save").mock(side_effect=lambda r: order.append("save") or __import__("httpx").Response(200, json=[]))
+    router.delete(DATA).mock(side_effect=lambda r: order.append("delete") or response(200))
+    router.post(f"{DATA}/batch_save").mock(side_effect=lambda r: order.append("save") or response(200, json=[]))
     res = Results()
     kvstore.import_(dst, tmp_path, res, apply=True, overwrite=True, batch_size=500, target_apps={"search"})
     assert order == ["delete", "save"]

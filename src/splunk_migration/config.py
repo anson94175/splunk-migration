@@ -6,11 +6,33 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from dotenv import load_dotenv
-
 
 class ConfigError(RuntimeError):
     pass
+
+
+def load_env_file(path: str | os.PathLike, *, override: bool = False) -> None:
+    """簡易 .env 解析（取代 python-dotenv）。
+
+    支援 KEY=VALUE、# 註解、前後成對的單 / 雙引號、`export ` 前綴、值後面以「 #」開頭的行尾註解。
+    不處理跳脫字元，所以 Windows 路徑（C:\\certs\\ca.pem）可以直接寫。
+    預設不覆蓋已存在的環境變數。
+    """
+    for raw in Path(path).read_text(encoding="utf-8-sig").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):].lstrip()
+        if "=" not in line:
+            continue
+        key, value = (part.strip() for part in line.split("=", 1))
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
+            value = value[1:-1]
+        elif " #" in value:
+            value = value.split(" #", 1)[0].rstrip()
+        if key and (override or key not in os.environ):
+            os.environ[key] = value
 
 
 @dataclass(frozen=True)
@@ -59,7 +81,7 @@ def _verify(prefix: str, allow_insecure: bool) -> bool | str:
 
 def load_settings(env_file: str | os.PathLike | None = ".env") -> Settings:
     if env_file and Path(env_file).is_file():
-        load_dotenv(env_file, override=False)
+        load_env_file(env_file)
     src = Endpoint(
         url=_required("SRC_URL"),
         username=_required("SRC_USERNAME"),

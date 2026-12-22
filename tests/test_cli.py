@@ -1,7 +1,7 @@
 import pytest
 
 from splunk_migration.cli import main
-from splunk_migration.config import ConfigError, load_settings
+from splunk_migration.config import ConfigError, load_env_file, load_settings
 from splunk_migration.report import import_report, verify_report
 from splunk_migration.results import Results
 from splunk_migration.store import write_json
@@ -20,6 +20,38 @@ def env(monkeypatch, tmp_path):
         monkeypatch.setenv(k, v)
     monkeypatch.setenv("EXPORTS_DIR", str(tmp_path / "exports"))
     return tmp_path
+
+
+def test_env_file_parser(tmp_path, monkeypatch):
+    """取代 python-dotenv：註解、引號、Windows 路徑、不覆蓋既有環境變數。"""
+    f = tmp_path / ".env"
+    f.write_text(
+        "\ufeff# 註解\n"
+        "\n"
+        "SM_A=plain\n"
+        'SM_B="has # hash"\n'
+        "SM_C='single'\n"
+        "SM_D=value # 行尾註解\n"
+        r"SM_E=C:\certs\ca.pem" "\n"
+        "export SM_F=exported\n"
+        "SM_KEEP=from-file\n"
+        "not a pair\n",
+        encoding="utf-8",
+    )
+    for k in ("SM_A", "SM_B", "SM_C", "SM_D", "SM_E", "SM_F"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("SM_KEEP", "from-env")
+    load_env_file(f)
+    import os
+    assert os.environ["SM_A"] == "plain"
+    assert os.environ["SM_B"] == "has # hash"
+    assert os.environ["SM_C"] == "single"
+    assert os.environ["SM_D"] == "value"
+    assert os.environ["SM_E"] == r"C:\certs\ca.pem"
+    assert os.environ["SM_F"] == "exported"
+    assert os.environ["SM_KEEP"] == "from-env"
+    for k in ("SM_A", "SM_B", "SM_C", "SM_D", "SM_E", "SM_F"):
+        monkeypatch.delenv(k, raising=False)
 
 
 def test_destination_must_verify_tls(env, monkeypatch):
@@ -50,6 +82,14 @@ def test_transform_command_writes_bom_report(env):
     text = data.decode("utf-8-sig")
     assert "TA-nix" in text and "| search |" not in text
     assert "HTML dashboard" in text
+
+
+def test_read_json_accepts_bom(tmp_path):
+    from splunk_migration.store import read_json
+
+    p = tmp_path / "x.json"
+    p.write_bytes(b"\xef\xbb\xbf" + b'[{"name": "a"}]')
+    assert read_json(p) == [{"name": "a"}]
 
 
 def test_reset_passwords_requires_overwrite(env, capsys):

@@ -26,47 +26,41 @@ check → export → transform →（人工項目）→ import → verify → �
 
 ## 工作機準備（Windows PowerShell）
 
-工作機需要能連外網（GitHub、PyPI），並能連到新舊主機的管理埠（預設 8089）。
+工作機**只需要 Python 3.11 以上和 git**。這個工具只使用 Python 標準函式庫，不需要 uv、虛擬環境或 `pip install`，也不會從網路下載任何套件。工作機要能連到新舊主機的管理埠（預設 8089）。
 
-1. 安裝 uv 與 git：
+1. 確認 Python 版本：
 
    ```powershell
-   winget install --id astral-sh.uv -e
-   winget install --id Git.Git -e
+   python --version     # 3.11 以上
    ```
 
-   裝完後重新開啟 PowerShell，用 `uv --version`、`git --version` 確認。
-
-2. 取得程式（private repo，第一次 clone 時會由 Git Credential Manager 跳出 GitHub 登入），並固定在 Release 版本：
+2. 取得程式：
 
    ```powershell
    git clone https://github.com/anson94175/splunk-migration.git
    cd splunk-migration
-   git checkout v0.1.0
    ```
 
-3. 安裝相依套件。`uv.lock` 有納入版控，所以兩台機器裝到的版本會完全相同。需要 Python 3.11 以上；工作機上已有的 Python 3.11 可以直接使用。如果工作機連不到 GitHub 的 Python 下載點，請禁止 uv 自動下載 Python：
-
-   ```powershell
-   $env:UV_PYTHON_DOWNLOADS = 'never'   # 只使用本機已安裝的 Python
-   uv sync --frozen
-   uv run python --version             # 應該顯示 3.11 以上
-   ```
-
-4. 建立設定檔，並依照裡面的說明填寫：
+3. 建立設定檔，並依照裡面的說明填寫：
 
    ```powershell
    Copy-Item .env.example .env
    notepad .env
    ```
 
-5. 測試連線：
+4. 測試連線：
 
    ```powershell
-   uv run splunk-migrate check
+   python splunk_migrate.py check
    ```
 
-**更新版本**：`git fetch --tags; git checkout vX.Y.Z; uv sync --frozen`
+之後所有指令都在專案根目錄用 `python splunk_migrate.py <指令>` 執行。
+
+**更新程式**：`git pull`
+
+**新主機的 TLS 憑證**：沒有設定 `DST_CA_BUNDLE` 時，會用 **Windows 憑證存放區** 驗證新主機的憑證。如果公司 CA 已經安裝在 Windows 上，就不需要另外指定。
+
+> 也可以改用 uv：`uv sync --frozen` 之後用 `uv run splunk-migrate <指令>` 執行，效果相同。
 
 > `exports/` 裡有使用者暫時密碼與 lookup / KV 資料，只能留在工作機上。`.gitignore` 已經排除這個目錄。搬移完成後，請依照公司規定封存或刪除。
 
@@ -75,8 +69,8 @@ check → export → transform →（人工項目）→ import → verify → �
 ### 1. 匯出與轉換
 
 ```powershell
-uv run splunk-migrate export
-uv run splunk-migrate transform
+python splunk_migrate.py export
+python splunk_migrate.py transform
 ```
 
 打開 `exports\<時間>\report.md`，依序處理：
@@ -89,10 +83,10 @@ uv run splunk-migrate transform
 ### 2. 演練（匯入正式新主機）
 
 ```powershell
-uv run splunk-migrate import            # dry-run：確認預計的動作
-uv run splunk-migrate import --apply
+python splunk_migrate.py import            # dry-run：確認預計的動作
+python splunk_migrate.py import --apply
 # 在「新主機」上重新啟動 Splunk（例如 $SPLUNK_HOME/bin/splunk restart），讓 conf 類設定完整生效
-uv run splunk-migrate verify
+python splunk_migrate.py verify
 ```
 
 - 新建立的使用者帳號會拿到隨機的暫時密碼，第一次登入時必須更改。暫時密碼只會寫進 `exports\<時間>\users-temp-passwords.csv`，發送給使用者後請刪除這個檔案。
@@ -102,10 +96,10 @@ uv run splunk-migrate verify
 ### 3. 正式匯入（切換前）
 
 ```powershell
-uv run splunk-migrate export
-uv run splunk-migrate transform
-uv run splunk-migrate import --apply --overwrite
-uv run splunk-migrate verify
+python splunk_migrate.py export
+python splunk_migrate.py transform
+python splunk_migrate.py import --apply --overwrite
+python splunk_migrate.py verify
 ```
 
 再次匯入時的行為：
@@ -126,8 +120,8 @@ uv run splunk-migrate verify
 3. 啟用新主機上的 alerts 和 inputs：
 
    ```powershell
-   uv run splunk-migrate cutover            # dry-run
-   uv run splunk-migrate cutover --apply
+   python splunk_migrate.py cutover            # dry-run
+   python splunk_migrate.py cutover --apply
    ```
 
    只有來源端原本就是啟用的物件才會被啟用。執行紀錄會寫進 `cutover-<時間>-enable.json`。
@@ -135,7 +129,7 @@ uv run splunk-migrate verify
 4. 一段時間後，找出還連在舊主機上的 forwarder（多半是直接用 IP 連線，或 DNS 快取還沒更新）：
 
    ```powershell
-   uv run splunk-migrate sources --hours 1
+   python splunk_migrate.py sources --hours 1
    ```
 
 > 舊主機的 alerts **不會被停用**（工具不修改舊主機）。所以在舊主機下線之前，同一個 alert 可能會在兩台主機上重複觸發。
@@ -143,8 +137,8 @@ uv run splunk-migrate verify
 ### 退回
 
 ```powershell
-uv run splunk-migrate cutover --rollback            # dry-run
-uv run splunk-migrate cutover --rollback --apply
+python splunk_migrate.py cutover --rollback            # dry-run
+python splunk_migrate.py cutover --rollback --apply
 ```
 
 `--rollback` 依照最新一份 cutover 紀錄，把新主機上被啟用的物件停用回去。DNS 請手動改回舊主機。
@@ -176,17 +170,22 @@ uv run splunk-migrate cutover --rollback --apply
 
 ## 開發
 
+開發機需要 uv（只有 pytest 一個開發依賴）：
+
 ```powershell
 uv sync
 uv run pytest
-uvx ruff check src tests
+uvx ruff check src tests splunk_migrate.py
 ```
 
-測試使用 respx 模擬 Splunk REST API，不會連線到任何主機。專案結構：
+測試用 `tests/fake_http.py` 的假 transport 模擬 Splunk REST API；`test_transport_live.py` 會在本機 127.0.0.1 起一個 HTTP 伺服器，實際走一次 urllib。測試不會連到任何外部主機。專案結構：
 
 ```text
+splunk_migrate.py   免安裝啟動檔（工作機用）
 src/splunk_migration/
-  client.py     REST 用戶端（唯讀保護、搜尋 API 版本選擇、不使用 proxy）
+  transport.py  HTTP 層（urllib + ssl，不走 proxy）
+  client.py     REST 用戶端（唯讀保護、搜尋 API 版本選擇）
+  config.py     .env 解析與設定
   catalog.py    搬移的類別與順序
   exporter.py   export
   transform.py  轉換規則
