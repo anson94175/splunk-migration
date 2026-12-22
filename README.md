@@ -60,6 +60,14 @@ check → export → transform →（人工項目）→ import → verify → �
 
 **新主機的 TLS 憑證**：沒有設定 `DST_CA_BUNDLE` 時，會用 **Windows 憑證存放區** 驗證新主機的憑證。如果公司 CA 已經安裝在 Windows 上，就不需要另外指定。
 
+如果新主機還在用 Splunk 安裝時產生的預設憑證（`check` 會出現 `CERTIFICATE_VERIFY_FAILED`），請這樣處理：
+
+1. 把新主機的 `$SPLUNK_HOME/etc/auth/cacert.pem` 複製到工作機。
+2. 在 `.env` 設定 `DST_CA_BUNDLE=<檔案路徑>`。
+3. 預設憑證裡沒有 IP 或主機名稱，所以還要加上 `DST_TLS_CHECK_HOSTNAME=false`。
+
+這樣仍然會驗證「憑證確實是這把 CA 簽發的」，只是不比對名稱。正式上線前，建議改用公司 CA 簽發、SAN 包含 IP 和 FQDN 的憑證，之後就可以拿掉這兩個設定。
+
 > 也可以改用 uv：`uv sync --frozen` 之後用 `uv run splunk-migrate <指令>` 執行，效果相同。
 
 > `exports/` 裡有使用者暫時密碼與 lookup / KV 資料，只能留在工作機上。`.gitignore` 已經排除這個目錄。搬移完成後，請依照公司規定封存或刪除。

@@ -75,21 +75,22 @@ class Transport(Protocol):
     def send(self, request: Request) -> Response: ...
 
 
-def make_ssl_context(verify: bool | str) -> ssl.SSLContext:
+def make_ssl_context(verify: bool | str, check_hostname: bool = True) -> ssl.SSLContext:
+    """verify=False：不驗證。其餘情況一律驗證憑證鏈；check_hostname=False 時只略過名稱比對。"""
     if verify is False:
         ctx = ssl.create_default_context()
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
         return ctx
-    if isinstance(verify, str):
-        return ssl.create_default_context(cafile=verify)
-    return ssl.create_default_context()
+    ctx = ssl.create_default_context(cafile=verify) if isinstance(verify, str) else ssl.create_default_context()
+    ctx.check_hostname = check_hostname  # verify_mode 維持 CERT_REQUIRED
+    return ctx
 
 
 class UrllibTransport:
-    def __init__(self, verify: bool | str = True, timeout: float = 300.0):
+    def __init__(self, verify: bool | str = True, timeout: float = 300.0, check_hostname: bool = True):
         self.timeout = timeout
-        self.ssl_context = make_ssl_context(verify)
+        self.ssl_context = make_ssl_context(verify, check_hostname)
         self.opener = urllib.request.build_opener(
             urllib.request.ProxyHandler({}),
             urllib.request.HTTPSHandler(context=self.ssl_context),

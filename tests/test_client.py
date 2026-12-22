@@ -40,6 +40,9 @@ def test_never_uses_proxy(monkeypatch):
 
 def test_tls_contexts(tmp_path):
     assert make_ssl_context(True).verify_mode == ssl.CERT_REQUIRED
+    assert make_ssl_context(True).check_hostname is True
+    relaxed = make_ssl_context(True, check_hostname=False)
+    assert relaxed.verify_mode == ssl.CERT_REQUIRED and relaxed.check_hostname is False  # 仍驗證憑證鏈
     insecure = make_ssl_context(False)
     assert insecure.verify_mode == ssl.CERT_NONE and insecure.check_hostname is False
     with pytest.raises((FileNotFoundError, ssl.SSLError, OSError)):

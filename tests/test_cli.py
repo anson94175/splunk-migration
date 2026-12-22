@@ -62,6 +62,19 @@ def test_destination_must_verify_tls(env, monkeypatch):
         load_settings(None)
 
 
+def test_skip_hostname_check_requires_ca_bundle(env, monkeypatch, tmp_path):
+    """DST_TLS_CHECK_HOSTNAME=false 只略過名稱比對，且必須指定 CA，避免變成信任任何 CA。"""
+    assert load_settings(None).dst.check_hostname is True
+    monkeypatch.setenv("DST_TLS_CHECK_HOSTNAME", "false")
+    with pytest.raises(ConfigError, match="DST_CA_BUNDLE"):
+        load_settings(None)
+    ca = tmp_path / "cacert.pem"
+    ca.write_text("dummy", encoding="utf-8")
+    monkeypatch.setenv("DST_CA_BUNDLE", str(ca))
+    s = load_settings(None)
+    assert s.dst.verify == str(ca) and s.dst.check_hostname is False
+
+
 def test_missing_setting_is_reported(env, monkeypatch, capsys):
     monkeypatch.delenv("SRC_PASSWORD")
     assert main(["--env", "nonexistent.env", "check"]) == 2

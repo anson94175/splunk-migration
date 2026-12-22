@@ -41,6 +41,7 @@ class Endpoint:
     username: str
     password: str
     verify: bool | str  # True / False / CA bundle 路徑
+    check_hostname: bool = True  # 驗證憑證時是否比對主機名稱 / IP
 
 
 @dataclass(frozen=True)
@@ -79,20 +80,39 @@ def _verify(prefix: str, allow_insecure: bool) -> bool | str:
     return verify
 
 
+def _check_hostname(prefix: str, verify: bool | str) -> bool:
+    """<PREFIX>_TLS_CHECK_HOSTNAME=false：仍驗證憑證鏈，只略過主機名稱比對。
+
+    給使用 Splunk 預設憑證（CN=SplunkServerDefaultCert、沒有 SAN）又以 IP 連線的情況。
+    為了不變成「信任 Windows 裡任何 CA 簽的任何憑證」，必須同時指定 <PREFIX>_CA_BUNDLE。
+    """
+    check = _truthy(os.environ.get(f"{prefix}_TLS_CHECK_HOSTNAME"), True)
+    if not check and verify is True:
+        raise ConfigError(
+            f"{prefix}_TLS_CHECK_HOSTNAME=false 必須搭配 {prefix}_CA_BUNDLE"
+            "（指定新主機的 CA，例如 $SPLUNK_HOME/etc/auth/cacert.pem）"
+        )
+    return check
+
+
 def load_settings(env_file: str | os.PathLike | None = ".env") -> Settings:
     if env_file and Path(env_file).is_file():
         load_env_file(env_file)
+    src_verify = _verify("SRC", allow_insecure=True)
     src = Endpoint(
         url=_required("SRC_URL"),
         username=_required("SRC_USERNAME"),
         password=_required("SRC_PASSWORD"),
-        verify=_verify("SRC", allow_insecure=True),
+        verify=src_verify,
+        check_hostname=_check_hostname("SRC", src_verify),
     )
+    dst_verify = _verify("DST", allow_insecure=False)
     dst = Endpoint(
         url=_required("DST_URL"),
         username=_required("DST_USERNAME"),
         password=_required("DST_PASSWORD"),
-        verify=_verify("DST", allow_insecure=False),
+        verify=dst_verify,
+        check_hostname=_check_hostname("DST", dst_verify),
     )
     return Settings(
         src=src,

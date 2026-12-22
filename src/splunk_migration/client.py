@@ -56,6 +56,7 @@ class SplunkClient:
         timeout: float = 300.0,
         transport: Transport | None = None,
         label: str = "splunk",
+        check_hostname: bool = True,
     ):
         self.base_url = base_url.rstrip("/")
         self.username = username
@@ -65,7 +66,7 @@ class SplunkClient:
         self.version: str | None = None
         self.server_name: str | None = None
         self.headers: dict[str, str] = {"User-Agent": "splunk-migration"}
-        self._transport: Transport = transport or UrllibTransport(verify, timeout)
+        self._transport: Transport = transport or UrllibTransport(verify, timeout, check_hostname)
 
     # ---- 生命週期 -------------------------------------------------------
     def __enter__(self) -> Self:

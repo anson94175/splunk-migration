@@ -15,12 +15,21 @@ from .store import new_run_dir, resolve_run, timestamp, write_json, write_text_b
 
 def _src(settings: Settings) -> SplunkClient:
     e = settings.src
-    return SplunkClient(e.url, e.username, e.password, verify=e.verify, read_only=True, label="來源（舊主機）")
+    return SplunkClient(e.url, e.username, e.password, verify=e.verify, check_hostname=e.check_hostname,
+                        read_only=True, label="來源（舊主機）")
 
 
 def _dst(settings: Settings) -> SplunkClient:
     e = settings.dst
-    return SplunkClient(e.url, e.username, e.password, verify=e.verify, read_only=False, label="目標（新主機）")
+    return SplunkClient(e.url, e.username, e.password, verify=e.verify, check_hostname=e.check_hostname,
+                        read_only=False, label="目標（新主機）")
+
+
+def _tls_desc(e) -> str:
+    if e.verify is False:
+        return "TLS 不驗證"
+    ca = f"CA={e.verify}" if isinstance(e.verify, str) else "CA=Windows 憑證存放區"
+    return f"TLS 驗證（{ca}，{'比對主機名稱' if e.check_hostname else '不比對主機名稱'}）"
 
 
 def _connect(client: SplunkClient) -> SplunkClient:
@@ -31,9 +40,9 @@ def _connect(client: SplunkClient) -> SplunkClient:
 # ---------------------------------------------------------------------------
 def cmd_check(settings: Settings, args: argparse.Namespace) -> int:
     ok = True
-    for label, factory, expected in (
-        ("來源（舊主機）", _src, settings.expected_src_version),
-        ("目標（新主機）", _dst, settings.expected_dst_version),
+    for label, factory, expected, endpoint in (
+        ("來源（舊主機）", _src, settings.expected_src_version, settings.src),
+        ("目標（新主機）", _dst, settings.expected_dst_version, settings.dst),
     ):
         try:
             with factory(settings) as c:
@@ -46,11 +55,16 @@ def cmd_check(settings: Settings, args: argparse.Namespace) -> int:
                 print(f"     server={c.server_name} version={c.version}（預期 {expected}）"
                       f"{'' if ver_ok else '  ← 版本不符'}")
                 print(f"     user={ctx.get('username')} admin_all_objects={'有' if admin_ok else '沒有  ← 權限不足'}")
+                print(f"     {_tls_desc(endpoint)}")
                 ok = ok and admin_ok
                 if not ver_ok:
                     print("     （版本不符只是警告，確認無誤可繼續）")
         except (SplunkError, urllib.error.URLError, OSError) as e:
             print(f"[!!] {label} 連線或登入失敗：{e}")
+            print(f"     {_tls_desc(endpoint)}")
+            if "CERTIFICATE_VERIFY_FAILED" in str(e):
+                print("     → 憑證驗證失敗：請設定 DST_CA_BUNDLE（新主機的 $SPLUNK_HOME/etc/auth/cacert.pem）；"
+                      "若憑證沒有包含連線用的 IP / 主機名稱，再加上 DST_TLS_CHECK_HOSTNAME=false")
             ok = False
     return 0 if ok else 1
 
