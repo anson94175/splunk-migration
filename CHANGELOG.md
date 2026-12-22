@@ -28,5 +28,5 @@
 - 舊主機唯讀保護：用戶端層級會拒絕所有對來源端的寫入請求。
 - 依版本自動選擇 Search API：8.x 用 v1，9.x 以上用 v2。
 
-[Unreleased]: https://github.com/anson94175/splunk_migration/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/anson94175/splunk_migration/releases/tag/v0.1.0
+[Unreleased]: https://github.com/anson94175/splunk-migration/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/anson94175/splunk-migration/releases/tag/v0.1.0
