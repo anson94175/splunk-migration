@@ -1,0 +1,14 @@
+# 機密與搬移產出：只存在工作機上，不進 git
+.env
+exports/
+*.csv
+
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+*.egg-info/

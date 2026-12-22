@@ -1,0 +1,172 @@
+"""階段 3：把轉換後的紀錄匯入新主機。
+
+- 預設 dry-run：只對目標端做 GET，列出預計動作；加 apply=True 才寫入。
+- 已存在的物件預設略過；overwrite=True 時更新。
+- entity 類別以目標端 `_new` 的 eai:attributes 過濾欄位，被丟掉的欄位記錄在結果中。
+- 目標端沒有的 app，其下物件略過並記錄（app 由人工安裝）。
+- 工具不刪除任何目標端物件（KV Store 在 --overwrite 時清空 collection 資料除外）。
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from .acl import apply_acl
+from .catalog import KINDS, SPECIAL_STEPS, Kind
+from .client import SplunkClient, SplunkError
+from .config import Settings
+from .handlers import auth, kvstore, lookups, users
+from .records import entry_key, label, ns_owner, record_key
+from .results import Results
+from .store import read_json
+
+
+def target_apps(dst: SplunkClient) -> set[str]:
+    return {e["name"] for e in dst.list_entries(dst.svc("apps/local"))}
+
+
+@dataclass(frozen=True)
+class Schema:
+    names: frozenset[str]
+    patterns: tuple[re.Pattern, ...]
+
+    def accepts(self, key: str) -> bool:
+        return key in self.names or any(p.fullmatch(key) for p in self.patterns)
+
+
+def schema_fields(dst: SplunkClient, kind: Kind, app: str = "search") -> Schema | None:
+    """回傳目標端 `_new` 的欄位定義；conf 類別、全萬用字元或取不到時回傳 None（不過濾）。"""
+    if kind.style == "conf":
+        return None
+    path = dst.svc(kind.endpoint, "_new") if kind.style == "global" else dst.ns(kind.endpoint, "nobody", app, "_new")
+    try:
+        entries = dst.list_entries(path)
+    except SplunkError:
+        return None
+    if not entries:
+        return None
+    fields = entries[0].get("fields") or {}
+    wildcard = [w for w in fields.get("wildcard") or [] if w]
+    if any(w in {".*", "*"} for w in wildcard):
+        return None
+    patterns = []
+    for w in wildcard:
+        try:
+            patterns.append(re.compile(w))
+        except re.error:
+            continue
+    names = frozenset(fields.get("required") or []) | frozenset(fields.get("optional") or [])
+    return Schema(names, tuple(patterns))
+
+
+def filter_payload(content: dict, schema: Schema | None) -> tuple[dict, list[str]]:
+    if schema is None:
+        return dict(content), []
+    keep, dropped = {}, []
+    for k, v in content.items():
+        if schema.accepts(k):
+            keep[k] = v
+        else:
+            dropped.append(k)
+    return keep, sorted(dropped)
+
+
+def _collection_path(dst: SplunkClient, kind: Kind, rec: dict, name: str | None = None) -> str:
+    if kind.style == "global":
+        return dst.svc(kind.endpoint, name)
+    return dst.ns(kind.endpoint, ns_owner(rec), rec["app"], name)
+
+
+def import_kind(
+    dst: SplunkClient,
+    kind: Kind,
+    records: list[dict],
+    res: Results,
+    *,
+    apply: bool,
+    overwrite: bool,
+    apps: set[str],
+) -> None:
+    if not records:
+        return
+    path = dst.svc(kind.endpoint) if kind.style == "global" else dst.ns(kind.endpoint)
+    existing = {entry_key(e) if kind.style != "global" else ("", e["name"], "") for e in dst.list_entries(path)}
+    schema_cache: dict[str, Schema | None] = {}
+
+    for rec in records:
+        target = label(rec)
+        if kind.style != "global" and rec["app"] not in apps:
+            res.add(kind.name, target, "skipped_missing_app", f"目標端沒有 app `{rec['app']}`，請先安裝")
+            continue
+        exists = record_key(rec) in existing
+        if exists and not overwrite:
+            res.add(kind.name, target, "skipped_exists")
+            continue
+        app = rec["app"] or "search"
+        if app not in schema_cache:
+            schema_cache[app] = schema_fields(dst, kind, app)
+        payload, dropped = filter_payload(rec["content"], schema_cache[app])
+        if not apply:
+            res.add(kind.name, target, "planned_update" if exists else "planned_create", dropped=dropped)
+            continue
+        try:
+            if exists:
+                dst.post(_collection_path(dst, kind, rec, rec["name"]), payload)
+            else:
+                dst.post(_collection_path(dst, kind, rec), {"name": rec["name"], **payload})
+            if kind.acl and kind.style != "global":
+                apply_acl(dst, kind.endpoint, rec)
+            res.add(kind.name, target, "updated" if exists else "created", dropped=dropped)
+        except SplunkError as e:
+            res.add(kind.name, target, "error", str(e), dropped)
+
+
+def import_all(
+    dst: SplunkClient,
+    run_dir: Path,
+    settings: Settings,
+    *,
+    apply: bool,
+    overwrite: bool,
+    reset_passwords: bool,
+    only: set[str] | None = None,
+    log: Callable[[str], None] = print,
+) -> Results:
+    res = Results()
+    conv = run_dir / "converted"
+    if not conv.is_dir():
+        raise FileNotFoundError(f"{conv} 不存在，請先執行 transform")
+    apps = target_apps(dst)
+
+    steps: list[tuple[int, str, Callable[[], None]]] = []
+    for kind in KINDS:
+        def run(kind: Kind = kind) -> None:
+            records = read_json(conv / f"{kind.name}.json", []) or []
+            import_kind(dst, kind, records, res, apply=apply, overwrite=overwrite, apps=apps)
+        steps.append((kind.order, kind.name, run))
+
+    steps += [
+        (SPECIAL_STEPS["auth"], "auth",
+         lambda: auth.import_(dst, run_dir, res, apply=apply, overwrite=overwrite)),
+        (SPECIAL_STEPS["users"], "users",
+         lambda: users.import_(dst, run_dir, res, apply=apply, overwrite=overwrite, reset_passwords=reset_passwords)),
+        (SPECIAL_STEPS["kvstore_data"], "kvstore_data",
+         lambda: kvstore.import_(dst, run_dir, res, apply=apply, overwrite=overwrite,
+                                 batch_size=settings.kv_batch_size, target_apps=apps)),
+        (SPECIAL_STEPS["lookups"], "lookups",
+         lambda: lookups.import_(dst, run_dir, res, apply=apply, overwrite=overwrite,
+                                 chunk_bytes=settings.lookup_chunk_bytes, target_apps=apps)),
+    ]
+
+    for _, name, fn in sorted(steps, key=lambda s: s[0]):
+        if only and name not in only:
+            continue
+        log(f"  {name} ...")
+        try:
+            fn()
+        except SplunkError as e:
+            res.add(name, "*", "error", str(e))
+    return res

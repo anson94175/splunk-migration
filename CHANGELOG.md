@@ -1,0 +1,32 @@
+# Changelog
+
+本專案的所有重要變更都記錄在這個檔案。
+
+格式依循 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)，
+版本號依循 [Semantic Versioning](https://semver.org/lang/zh-TW/)。
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-22
+
+### Added
+- `check`：測試新舊主機連線、登入、版本與 `admin_all_objects` 權限。
+- `export`：從舊主機（8.0.2）唯讀匯出 indexes、roles、LDAP/SAML 設定、使用者、app 清單、
+  props/transforms、macros、eventtypes、tags、workflow actions、fields、KV Store collections 與資料、
+  lookup CSV、data models、saved searches、dashboards、nav、panels、inputs、outputs，
+  並產生 forwarder 連線來源清單（`sources.csv`）。
+- `transform`：只保留本機自訂物件、去除繼承自 `[default]` 的值、index 路徑改用新主機預設、
+  孤兒物件改由 `nobody` 擁有、標記 Python 2 / jQuery / HTML dashboard / SHA-1 憑證等相容性問題，
+  並產生 `report.md`（UTF-8 with BOM）與 `cutover-confirm.txt`。
+- `import`：預設 dry-run；`--apply` 寫入、`--overwrite` 更新已存在物件、`--reset-passwords` 重設已存在帳號的密碼；
+  以目標端 `_new` 過濾不接受的欄位；saved searches 與 inputs 一律以停用狀態匯入；
+  新帳號產生暫時密碼並強制首次登入時更改；lookup 依雜湊值比對，只有內容變動時才整份取代；
+  KV Store 以 `_key` upsert，`--overwrite` 時先清空再寫入。
+- `verify`：比對各類別的缺少項目、只存在於目標端的項目，以及 KV Store 資料筆數。
+- `sources`：列出近期仍連到舊主機的 forwarder，供切換後追查漏網之魚。
+- `cutover` / `cutover --rollback`：在新主機啟用或還原 alerts 與 inputs，每次都寫入紀錄檔；完全不會連線到舊主機。
+- 舊主機唯讀保護：用戶端層級會拒絕所有對來源端的寫入請求。
+- 依版本自動選擇 Search API：8.x 用 v1，9.x 以上用 v2。
+
+[Unreleased]: https://github.com/OWNER/splunk-migration/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/OWNER/splunk-migration/releases/tag/v0.1.0

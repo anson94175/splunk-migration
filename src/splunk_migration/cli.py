@@ -1,0 +1,230 @@
+"""命令列入口：uv run splunk-migrate <指令>"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+import httpx
+
+from . import __version__
+from .client import SplunkClient, SplunkError
+from .config import ConfigError, Settings, load_settings
+from .store import new_run_dir, resolve_run, timestamp, write_json, write_text_bom
+
+
+def _src(settings: Settings) -> SplunkClient:
+    e = settings.src
+    return SplunkClient(e.url, e.username, e.password, verify=e.verify, read_only=True, label="來源（舊主機）")
+
+
+def _dst(settings: Settings) -> SplunkClient:
+    e = settings.dst
+    return SplunkClient(e.url, e.username, e.password, verify=e.verify, read_only=False, label="目標（新主機）")
+
+
+def _connect(client: SplunkClient) -> SplunkClient:
+    client.login()
+    return client
+
+
+# ---------------------------------------------------------------------------
+def cmd_check(settings: Settings, args: argparse.Namespace) -> int:
+    ok = True
+    for label, factory, expected in (
+        ("來源（舊主機）", _src, settings.expected_src_version),
+        ("目標（新主機）", _dst, settings.expected_dst_version),
+    ):
+        try:
+            with factory(settings) as c:
+                c.login()
+                ctx = c.get_json("/services/authentication/current-context")["entry"][0]["content"]
+                caps = set(ctx.get("capabilities") or [])
+                ver_ok = c.version == expected
+                admin_ok = "admin_all_objects" in caps
+                print(f"[{'OK' if ver_ok and admin_ok else '!!'}] {label} {c.base_url}")
+                print(f"     server={c.server_name} version={c.version}（預期 {expected}）"
+                      f"{'' if ver_ok else '  ← 版本不符'}")
+                print(f"     user={ctx.get('username')} admin_all_objects={'有' if admin_ok else '沒有  ← 權限不足'}")
+                ok = ok and admin_ok
+                if not ver_ok:
+                    print("     （版本不符只是警告，確認無誤可繼續）")
+        except (SplunkError, httpx.HTTPError) as e:
+            print(f"[!!] {label} 連線或登入失敗：{e}")
+            ok = False
+    return 0 if ok else 1
+
+
+def cmd_export(settings: Settings, args: argparse.Namespace) -> int:
+    from .exporter import export_all
+    from .sources import collect, write_csv
+
+    run = new_run_dir(settings.exports_dir)
+    print(f"匯出到 {run}")
+    with _connect(_src(settings)) as src:
+        result = export_all(src, run)
+        try:
+            rows = collect(src, args.source_hours)
+            write_csv(run / "sources.csv", rows)
+            print(f"  forwarder 連線來源：{len(rows)} 筆 → sources.csv")
+        except SplunkError as e:
+            print(f"  ! 連線來源清單失敗：{e}")
+    if result["errors"]:
+        print(f"完成，但有 {len(result['errors'])} 類匯出失敗，詳見 raw/_errors.json")
+        return 2
+    print("完成。下一步：uv run splunk-migrate transform")
+    return 0
+
+
+def cmd_transform(settings: Settings, args: argparse.Namespace) -> int:
+    from .report import transform_report
+    from .transform import transform_run
+
+    run = resolve_run(settings.exports_dir, args.run)
+    summary = transform_run(run)
+    write_text_bom(run / "report.md", transform_report(run))
+    for k, v in summary.items():
+        print(f"  {k}: {v}")
+    print(f"報告：{run / 'report.md'}")
+    print(f"切換日要啟用的本機 input 勾選清單：{run / 'cutover-confirm.txt'}")
+    return 0
+
+
+def cmd_import(settings: Settings, args: argparse.Namespace) -> int:
+    from .importer import import_all
+    from .report import import_report
+
+    run = resolve_run(settings.exports_dir, args.run)
+    print(("套用模式" if args.apply else "Dry-run 模式（不寫入，加 --apply 才會寫入）") + f"：{run}")
+    only = set(args.only.split(",")) if args.only else None
+    with _connect(_dst(settings)) as dst:
+        res = import_all(dst, run, settings, apply=args.apply, overwrite=args.overwrite,
+                         reset_passwords=args.reset_passwords, only=only)
+    ts = timestamp()
+    write_json(run / f"import-{ts}.json", res.items)
+    out = run / f"import-{ts}{'' if args.apply else '-dryrun'}.md"
+    write_text_bom(out, import_report(res, apply=args.apply, overwrite=args.overwrite))
+    for kind, counter in res.counts().items():
+        print(f"  {kind}: {dict(counter)}")
+    print(f"報告：{out}")
+    if (run / "users-temp-passwords.csv").exists() and args.apply:
+        print(f"使用者暫時密碼：{run / 'users-temp-passwords.csv'}（請妥善保管，發送後刪除）")
+    return 1 if res.errors() else 0
+
+
+def cmd_verify(settings: Settings, args: argparse.Namespace) -> int:
+    from .report import verify_report
+    from .verify import is_clean, verify
+
+    run = resolve_run(settings.exports_dir, args.run)
+    with _connect(_dst(settings)) as dst:
+        result = verify(dst, run)
+    out = run / f"verify-{timestamp()}.md"
+    write_text_bom(out, verify_report(result))
+    clean = is_clean(result)
+    print(("全部一致" if clean else "有缺少或不一致的項目") + f"，報告：{out}")
+    return 0 if clean else 1
+
+
+def cmd_sources(settings: Settings, args: argparse.Namespace) -> int:
+    from .sources import collect, write_csv
+
+    with _connect(_src(settings)) as src:
+        rows = collect(src, args.hours)
+    out = Path(args.out) if args.out else settings.exports_dir / f"sources-{timestamp()}.csv"
+    write_csv(out, rows)
+    print(f"近 {args.hours} 小時仍連到舊主機的 forwarder：{len(rows)} 筆 → {out}")
+    return 0
+
+
+def cmd_cutover(settings: Settings, args: argparse.Namespace) -> int:
+    from .cutover import cutover, rollback
+
+    run = resolve_run(settings.exports_dir, args.run)
+    with _connect(_dst(settings)) as dst:
+        if args.rollback:
+            result = rollback(dst, run, apply=args.apply)
+            items = result["disabled"]
+            verb = "停用"
+        else:
+            result = cutover(dst, run, apply=args.apply)
+            items = result["enabled"]
+            verb = "啟用"
+    prefix = "" if args.apply else "（dry-run）預計"
+    print(f"{prefix}{verb} {len(items)} 個物件")
+    for i in items:
+        print(f"  {i['kind']}: {i['target']}")
+    for n in result.get("notes", []):
+        print(f"  - {n}")
+    for m in result.get("manual", []):
+        print(f"  ! 無法自動{verb}，請人工處理：{m}")
+    for e in result["errors"]:
+        print(f"  ✘ {e['target']}: {e['error']}")
+    if not args.apply:
+        print("加 --apply 才會實際執行")
+    return 1 if result["errors"] else 0
+
+
+# ---------------------------------------------------------------------------
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="splunk-migrate", description="Splunk 8.0.2 → 10.6.2.5 設定搬移工具")
+    p.add_argument("--version", action="version", version=__version__)
+    p.add_argument("--env", default=".env", help="設定檔路徑（預設 .env）")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("check", help="測試新舊主機連線、版本與 admin 權限")
+
+    sp = sub.add_parser("export", help="從舊主機匯出設定（唯讀）")
+    sp.add_argument("--source-hours", type=int, default=168, help="連線來源清單的時間範圍（小時，預設 168）")
+
+    sp = sub.add_parser("transform", help="把匯出結果轉換成可匯入的紀錄，並產生報告")
+    sp.add_argument("--run", help="exports 底下的 run 目錄（預設最新）")
+
+    sp = sub.add_parser("import", help="匯入新主機（預設 dry-run）")
+    sp.add_argument("--run")
+    sp.add_argument("--apply", action="store_true", help="實際寫入")
+    sp.add_argument("--overwrite", action="store_true", help="已存在的物件改為更新")
+    sp.add_argument("--reset-passwords", action="store_true", help="已存在的使用者也重設暫時密碼（需搭配 --overwrite）")
+    sp.add_argument("--only", help="只處理指定類別，逗號分隔，例如 savedsearches,views")
+
+    sp = sub.add_parser("verify", help="比對來源紀錄與新主機現況")
+    sp.add_argument("--run")
+
+    sp = sub.add_parser("sources", help="列出近期仍連到舊主機的 forwarder（唯讀）")
+    sp.add_argument("--hours", type=int, default=1)
+    sp.add_argument("--out")
+
+    sp = sub.add_parser("cutover", help="切換日：在新主機啟用 alerts 與 inputs（預設 dry-run）")
+    sp.add_argument("--run")
+    sp.add_argument("--apply", action="store_true")
+    sp.add_argument("--rollback", action="store_true", help="依最新紀錄反向停用")
+    return p
+
+
+COMMANDS = {
+    "check": cmd_check, "export": cmd_export, "transform": cmd_transform, "import": cmd_import,
+    "verify": cmd_verify, "sources": cmd_sources, "cutover": cmd_cutover,
+}
+
+
+def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except AttributeError:
+            pass
+    args = build_parser().parse_args(argv)
+    if getattr(args, "reset_passwords", False) and not args.overwrite:
+        print("--reset-passwords 需要搭配 --overwrite")
+        return 2
+    try:
+        settings = load_settings(args.env)
+        return COMMANDS[args.cmd](settings, args)
+    except (ConfigError, FileNotFoundError) as e:
+        print(f"錯誤：{e}")
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

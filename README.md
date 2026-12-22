@@ -1,0 +1,194 @@
+# splunk-migration
+
+透過 REST API，把單機（All-in-one）**Splunk 8.0.2** 的設定搬到新主機 **Splunk 10.6.2.5**。
+
+- 只搬設定，不搬已索引的歷史資料（buckets）。
+- 舊主機**一律唯讀**：工具只發出 GET 與唯讀搜尋，用戶端在程式層面就會擋下任何寫入。
+- 匯入預設 **dry-run**，可以重複執行：先在正式新主機上演練，之後再用 `--overwrite` 正式匯入。
+- 新主機上的 alerts 和 inputs 匯入時一律停用，到切換日才由 `cutover` 一次開啟；可以用 `--rollback` 退回。
+
+## 流程總覽
+
+```text
+check → export → transform →（人工項目）→ import → verify → … → cutover
+            舊主機（唯讀）        離線          新主機        新主機      新主機
+```
+
+| 指令 | 連線對象 | 做什麼 |
+|---|---|---|
+| `check` | 新舊兩台 | 連線、登入、版本、`admin_all_objects` 權限 |
+| `export` | 舊主機（唯讀） | 匯出全部設定到 `exports/<時間>/raw/`，並產生 `sources.csv` |
+| `transform` | 不連線 | 篩選、轉換，產生 `report.md` 與 `cutover-confirm.txt` |
+| `import` | 新主機 | 預設 dry-run；`--apply` 才寫入 |
+| `verify` | 新主機（只讀） | 比對缺少項目、只存在目標端的項目、KV 筆數 |
+| `sources` | 舊主機（唯讀） | 列出近期仍連到舊主機的 forwarder |
+| `cutover` | 新主機 | 啟用 alerts / inputs；`--rollback` 反向停用 |
+
+## 工作機準備（Windows PowerShell）
+
+工作機需要能連外網（GitHub、PyPI），並能連到新舊主機的管理埠（預設 8089）。
+
+1. 安裝 uv 與 git：
+
+   ```powershell
+   winget install --id astral-sh.uv -e
+   winget install --id Git.Git -e
+   ```
+
+   裝完後重新開啟 PowerShell，用 `uv --version`、`git --version` 確認。
+
+2. 取得程式（private repo，第一次 clone 時會由 Git Credential Manager 跳出 GitHub 登入），並固定在 Release 版本：
+
+   ```powershell
+   git clone https://github.com/<owner>/splunk-migration.git
+   cd splunk-migration
+   git checkout v0.1.0
+   ```
+
+3. 安裝相依套件。`uv.lock` 有納入版控，所以兩台機器裝到的版本會完全相同；需要的 Python 3.13 也會由 uv 自動下載：
+
+   ```powershell
+   uv sync --frozen
+   ```
+
+4. 建立設定檔，並依照裡面的說明填寫：
+
+   ```powershell
+   Copy-Item .env.example .env
+   notepad .env
+   ```
+
+5. 測試連線：
+
+   ```powershell
+   uv run splunk-migrate check
+   ```
+
+**更新版本**：`git fetch --tags; git checkout vX.Y.Z; uv sync --frozen`
+
+> `exports/` 裡有使用者暫時密碼與 lookup / KV 資料，只能留在工作機上。`.gitignore` 已經排除這個目錄。搬移完成後，請依照公司規定封存或刪除。
+
+## 執行步驟
+
+### 1. 匯出與轉換
+
+```powershell
+uv run splunk-migrate export
+uv run splunk-migrate transform
+```
+
+打開 `exports\<時間>\report.md`，依序處理：
+
+- **App / TA**：工具不會搬 app。請先到 Splunkbase 下載相容 10.6 的版本，裝到新主機；自行開發的 app 要先改成 Python 3。新主機上沒有的 app，它底下的物件在 import 時會被略過。
+- **LDAP**：bind 密碼匯不出來，請在 `.env` 設定 `LDAP_BIND_PASSWORD_<STRATEGY>`。
+- **SAML**：IdP 端的 ACS URL 會跟著新主機改變，請手動設定。
+- **警告**：Python 2 腳本、自訂 JavaScript、HTML dashboard、自訂 alert action、SHA-1 憑證等。
+
+### 2. 演練（匯入正式新主機）
+
+```powershell
+uv run splunk-migrate import            # dry-run：確認預計的動作
+uv run splunk-migrate import --apply
+# 在「新主機」上重新啟動 Splunk（例如 $SPLUNK_HOME/bin/splunk restart），讓 conf 類設定完整生效
+uv run splunk-migrate verify
+```
+
+- 新建立的使用者帳號會拿到隨機的暫時密碼，第一次登入時必須更改。暫時密碼只會寫進 `exports\<時間>\users-temp-passwords.csv`，發送給使用者後請刪除這個檔案。
+- 可以用 `--only savedsearches,views` 只處理指定的類別。
+- 演練完不需要清空新主機。
+
+### 3. 正式匯入（切換前）
+
+```powershell
+uv run splunk-migrate export
+uv run splunk-migrate transform
+uv run splunk-migrate import --apply --overwrite
+uv run splunk-migrate verify
+```
+
+再次匯入時的行為：
+
+| 類別 | 預設 | `--overwrite` |
+|---|---|---|
+| 一般物件 | 已存在就略過 | 更新 |
+| 使用者 | 已存在就略過 | 只更新 roles、email 等屬性，**不重設密碼**；要重設時加 `--reset-passwords` |
+| lookup CSV | 內容相同就略過，不同就略過並提示 | 內容相同就略過，不同就整份取代 |
+| KV Store | 以 `_key` upsert | 先清空該 collection，再完整寫入 |
+
+`verify` 會列出「只存在目標端」的物件，例如演練之後才在舊主機上刪除的物件。工具**不會刪除**這些物件，請人工判斷是否刪除。
+
+### 4. 切換日
+
+1. 編輯 `exports\<時間>\cutover-confirm.txt`：確認新主機上的路徑或腳本沒問題後，把要啟用的 monitor / script input 那一行開頭的 `# ` 刪掉。
+2. 把 DNS 別名改指向新主機。
+3. 啟用新主機上的 alerts 和 inputs：
+
+   ```powershell
+   uv run splunk-migrate cutover            # dry-run
+   uv run splunk-migrate cutover --apply
+   ```
+
+   只有來源端原本就是啟用的物件才會被啟用。執行紀錄會寫進 `cutover-<時間>-enable.json`。
+
+4. 一段時間後，找出還連在舊主機上的 forwarder（多半是直接用 IP 連線，或 DNS 快取還沒更新）：
+
+   ```powershell
+   uv run splunk-migrate sources --hours 1
+   ```
+
+> 舊主機的 alerts **不會被停用**（工具不修改舊主機）。所以在舊主機下線之前，同一個 alert 可能會在兩台主機上重複觸發。
+
+### 退回
+
+```powershell
+uv run splunk-migrate cutover --rollback            # dry-run
+uv run splunk-migrate cutover --rollback --apply
+```
+
+`--rollback` 依照最新一份 cutover 紀錄，把新主機上被啟用的物件停用回去。DNS 請手動改回舊主機。
+
+## 搬移範圍與規則
+
+| 類別 | 規則 |
+|---|---|
+| indexes | 路徑改用新主機預設（`$SPLUNK_DB/<index>/...`），保存期限與容量上限照搬；不搬內建 index |
+| roles | 不搬內建角色 |
+| LDAP / SAML | 自動偵測；LDAP 搬 strategy 與 roleMap；SAML 只列在報告中 |
+| users | 只建立本機（Splunk）帳號，不動 admin；LDAP / SAML 帳號會在使用者登入時自動建立 |
+| props、transforms、macros、eventtypes、tags、workflow actions、fields | 以 conf stanza 搬移，只保留和 `[default]` 不同的值 |
+| KV Store | 先搬 collection 定義，再搬資料 |
+| lookup CSV | 用搜尋匯出；匯入時以 `makeresults format=csv` 分批寫入 |
+| data models、dashboards、nav、panels | 以目標端 `_new` 定義的欄位過濾，被丟掉的欄位列在匯入報告中 |
+| saved searches / alerts | 一律以停用狀態匯入 |
+| inputs | 一律以停用狀態匯入；HEC token 值保留不變 |
+| ACL | 還原 owner、sharing、讀寫權限；擁有者帳號已不存在的物件改由 `nobody` 擁有 |
+
+「自訂物件」的判斷方式：REST 回應中 `eai:acl.removable = true` 的物件，也就是在 local 層定義的物件。index 和 role 則以名稱排除內建項目。
+
+## 已知限制
+
+- **在 local 覆寫 app 預設值的物件**（例如修改某個 TA 內建 sourcetype 的設定）：REST 回應中這類物件的 `removable` 會是 false，所以會被當成內建物件略過。請對照 `report.md` 的 app 清單，人工確認。
+- **lookup 寫入**用的是 `makeresults format=csv`。單批大小由 `LOOKUP_CHUNK_BYTES` 控制，請在演練時確認大型 lookup 的筆數正確（`verify` 只比對檔案是否存在）。`.gz` / `.kmz` 這類 lookup 請人工複製。
+- **forwarder 連線來源**：接收端只看得到「誰連進來」，看不到 forwarder 設定的目的地是 FQDN 還是 IP。所以要在切換後執行 `sources` 找出漏網的 forwarder。
+- **conf 類設定**（props、transforms、inputs）透過 REST 寫入後，有些需要重新啟動 Splunk 才會完整生效。
+
+## 開發
+
+```powershell
+uv sync
+uv run pytest
+uvx ruff check src tests
+```
+
+測試使用 respx 模擬 Splunk REST API，不會連線到任何主機。專案結構：
+
+```text
+src/splunk_migration/
+  client.py     REST 用戶端（唯讀保護、搜尋 API 版本選擇、不使用 proxy）
+  catalog.py    搬移的類別與順序
+  exporter.py   export
+  transform.py  轉換規則
+  importer.py   import（_new schema 過濾、衝突處理、ACL）
+  handlers/     users、auth、lookups、kvstore
+  verify.py  cutover.py  sources.py  report.py  cli.py
+```

@@ -1,0 +1,26 @@
+[project]
+name = "splunk-migration"
+version = "0.1.0"
+description = "透過 REST API 將 Splunk 8.0.2 單機設定搬移到 Splunk 10.6.2.5 新主機"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "httpx>=0.29.0",
+    "python-dotenv>=1.2.4",
+]
+
+[project.scripts]
+splunk-migrate = "splunk_migration.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.12.23,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "respx>=0.23.1",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
