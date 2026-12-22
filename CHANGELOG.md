@@ -7,6 +7,9 @@
 
 ## [Unreleased]
 
+### Changed
+- 最低 Python 版本從 3.13 降到 3.11（`.python-version` 改為 3.11），讓連不到 Python 下載點的工作機可以直接使用本機已安裝的 Python 3.11。
+
 ## [0.1.0] - 2026-12-22
 
 ### Added

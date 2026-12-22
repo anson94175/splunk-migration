@@ -45,10 +45,12 @@ check → export → transform →（人工項目）→ import → verify → �
    git checkout v0.1.0
    ```
 
-3. 安裝相依套件。`uv.lock` 有納入版控，所以兩台機器裝到的版本會完全相同；需要的 Python 3.13 也會由 uv 自動下載：
+3. 安裝相依套件。`uv.lock` 有納入版控，所以兩台機器裝到的版本會完全相同。需要 Python 3.11 以上；工作機上已有的 Python 3.11 可以直接使用。如果工作機連不到 GitHub 的 Python 下載點，請禁止 uv 自動下載 Python：
 
    ```powershell
+   $env:UV_PYTHON_DOWNLOADS = 'never'   # 只使用本機已安裝的 Python
    uv sync --frozen
+   uv run python --version             # 應該顯示 3.11 以上
    ```
 
 4. 建立設定檔，並依照裡面的說明填寫：

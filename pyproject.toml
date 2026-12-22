@@ -3,7 +3,7 @@ name = "splunk-migration"
 version = "0.1.0"
 description = "透過 REST API 將 Splunk 8.0.2 單機設定搬移到 Splunk 10.6.2.5 新主機"
 readme = "README.md"
-requires-python = ">=3.13"
+requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.29.0",
     "python-dotenv>=1.2.4",
