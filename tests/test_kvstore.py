@@ -1,4 +1,4 @@
-﻿import json
+import json
 
 from splunk_migration.handlers import kvstore
 from splunk_migration.results import Results

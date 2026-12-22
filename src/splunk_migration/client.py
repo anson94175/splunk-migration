@@ -1,4 +1,4 @@
-﻿"""Splunk REST API 用戶端。
+"""Splunk REST API 用戶端。
 
 - 只用標準函式庫（見 transport.py）；連 Splunk 一律不走任何 proxy，也不讀 HTTP(S)_PROXY。
 - read_only=True（舊主機）時，只允許 GET，以及登入、搜尋 export 這兩種 POST；

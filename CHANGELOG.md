@@ -11,6 +11,7 @@
 - `DST_TLS_CHECK_HOSTNAME` / `SRC_TLS_CHECK_HOSTNAME`：仍然驗證憑證鏈，只略過主機名稱比對，必須搭配 `*_CA_BUNDLE` 使用。適用於新主機使用 Splunk 預設憑證（沒有 SAN）並以 IP 連線的情況。
 - `check` 會顯示每台主機使用的 TLS 設定；憑證驗證失敗時，會提示可以怎麼處理。
 - `splunk_migrate.py` 免安裝啟動檔：工作機只要有 Python 3.11 以上，就能用 `python splunk_migrate.py <指令>` 執行。
+- syslog 送方清單：`export` 與 `sources` 會另外產生 `syslog_sources.csv`，依 source、host 列出 udp:/tcp: 網路 input 的送方，以及 host 是否為 IP。
 
 ### Changed
 - 最低 Python 版本從 3.13 降到 3.11（`.python-version` 改為 3.11），讓連不到 Python 下載點的工作機可以直接使用本機已安裝的 Python 3.11。
@@ -18,6 +19,10 @@
 - 新主機沒有設定 `DST_CA_BUNDLE` 時，改用作業系統的憑證存放區（Windows 憑證存放區）驗證 TLS，原本用的是 certifi 內建的公開 CA。
 - 連線失敗（例如 TLS 驗證失敗、連線被拒）時，顯示清楚的錯誤訊息，不再印出 traceback。
 - 讀取 JSON 時接受帶 BOM 的檔案。
+- `sources` 的輸出改寫到 `EXPORTS_DIR`（檔名帶時間），並移除 `--out` 參數。
+- 列出 indexes 時加上 `datatype=all`，metrics index 也會納入匯出與比對。
+- lookup 匯出時略過 Splunk 隨附的 `geo_countries.kmz`、`geo_us_states.kmz`，不再列為人工項目。
+- 報告中的「下一步」指令改為 `python splunk_migrate.py`。
 
 ### Removed
 - 執行期依賴 `httpx`、`python-dotenv`，以及開發依賴 `respx`。

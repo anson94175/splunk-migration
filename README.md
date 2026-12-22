@@ -17,11 +17,11 @@ check → export → transform →（人工項目）→ import → verify → �
 | 指令 | 連線對象 | 做什麼 |
 |---|---|---|
 | `check` | 新舊兩台 | 連線、登入、版本、`admin_all_objects` 權限 |
-| `export` | 舊主機（唯讀） | 匯出全部設定到 `exports/<時間>/raw/`，並產生 `sources.csv` |
+| `export` | 舊主機（唯讀） | 匯出全部設定到 `exports/<時間>/raw/`，並產生 `sources.csv`（forwarder）與 `syslog_sources.csv`（syslog 等網路 input 的送方） |
 | `transform` | 不連線 | 篩選、轉換，產生 `report.md` 與 `cutover-confirm.txt` |
 | `import` | 新主機 | 預設 dry-run；`--apply` 才寫入 |
 | `verify` | 新主機（只讀） | 比對缺少項目、只存在目標端的項目、KV 筆數 |
-| `sources` | 舊主機（唯讀） | 列出近期仍連到舊主機的 forwarder |
+| `sources` | 舊主機（唯讀） | 列出近期仍送資料到舊主機的 forwarder 與 syslog 送方，寫到 `exports/sources-<時間>.csv`、`exports/syslog_sources-<時間>.csv` |
 | `cutover` | 新主機 | 啟用 alerts / inputs；`--rollback` 反向停用 |
 
 ## 工作機準備（Windows PowerShell）
@@ -134,7 +134,7 @@ python splunk_migrate.py verify
 
    只有來源端原本就是啟用的物件才會被啟用。執行紀錄會寫進 `cutover-<時間>-enable.json`。
 
-4. 一段時間後，找出還連在舊主機上的 forwarder（多半是直接用 IP 連線，或 DNS 快取還沒更新）：
+4. 一段時間後，找出還在送資料到舊主機的 forwarder 和 syslog 設備（多半是直接用 IP 連線，或 DNS 快取還沒更新）：
 
    ```powershell
    python splunk_migrate.py sources --hours 1
@@ -172,8 +172,9 @@ python splunk_migrate.py cutover --rollback --apply
 ## 已知限制
 
 - **在 local 覆寫 app 預設值的物件**（例如修改某個 TA 內建 sourcetype 的設定）：REST 回應中這類物件的 `removable` 會是 false，所以會被當成內建物件略過。請對照 `report.md` 的 app 清單，人工確認。
-- **lookup 寫入**用的是 `makeresults format=csv`。單批大小由 `LOOKUP_CHUNK_BYTES` 控制，請在演練時確認大型 lookup 的筆數正確（`verify` 只比對檔案是否存在）。`.gz` / `.kmz` 這類 lookup 請人工複製。
+- **lookup 寫入**用的是 `makeresults format=csv`。單批大小由 `LOOKUP_CHUNK_BYTES` 控制，請在演練時確認大型 lookup 的筆數正確（`verify` 只比對檔案是否存在）。`.gz` / `.kmz` 這類 lookup 請人工複製。Splunk 隨附的 `geo_countries.kmz`、`geo_us_states.kmz` 會自動略過。
 - **forwarder 連線來源**：接收端只看得到「誰連進來」，看不到 forwarder 設定的目的地是 FQDN 還是 IP。所以要在切換後執行 `sources` 找出漏網的 forwarder。
+- **syslog（udp/tcp 網路 input）**：網路設備的 syslog 目的地通常直接設成 IP，DNS 切換不會讓它們改送到新主機。請依 `syslog_sources.csv` 決定要接手舊主機的 IP，還是逐台修改設備設定。另外，Linux 上以非 root 執行的 Splunk 預設無法監聽 1024 以下的 port（例如 UDP 514）。
 - **conf 類設定**（props、transforms、inputs）透過 REST 寫入後，有些需要重新啟動 Splunk 才會完整生效。
 
 ## 開發

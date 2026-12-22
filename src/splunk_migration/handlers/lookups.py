@@ -13,6 +13,7 @@ import hashlib
 import io
 from pathlib import Path
 
+from ..catalog import BUILTIN_LOOKUP_FILES
 from ..client import SplunkClient, SplunkError
 from ..records import make_record, ns_owner
 from ..results import Results
@@ -28,7 +29,10 @@ def _spl_quote(text: str) -> str:
 
 
 def export(src: SplunkClient, raw: Path) -> int:
-    entries = [e for e in src.list_entries(src.ns(ENDPOINT)) if (e.get("acl") or {}).get("removable")]
+    entries = [
+        e for e in src.list_entries(src.ns(ENDPOINT))
+        if (e.get("acl") or {}).get("removable") and e["name"] not in BUILTIN_LOOKUP_FILES
+    ]
     index = []
     for e in entries:
         rec = make_record("lookups", e)

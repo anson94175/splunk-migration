@@ -24,6 +24,7 @@ class Kind:
     acl: bool = True
     force_disabled: bool = False
     title: str = ""
+    list_params: dict | None = None  # 列表時額外帶的查詢參數
 
 
 def _conf(name: str) -> str:
@@ -31,7 +32,8 @@ def _conf(name: str) -> str:
 
 
 KINDS: list[Kind] = [
-    Kind("indexes", "data/indexes", "entity", 10, acl=False, title="Indexes"),
+    # datatype=all：預設只列 event index，加上才會包含 metrics index
+    Kind("indexes", "data/indexes", "entity", 10, acl=False, title="Indexes", list_params={"datatype": "all"}),
     Kind("roles", "authorization/roles", "global", 20, acl=False, title="Roles"),
     Kind("props", _conf("props"), "conf", 60, title="props.conf"),
     Kind("transforms", _conf("transforms"), "conf", 61, title="transforms.conf（含 lookup 定義）"),
@@ -66,6 +68,9 @@ BUILTIN_INDEXES = {
     "_metrics", "_metrics_rollup", "_configtracker", "_dsappevent", "_dsclient",
     "_dsphonehome", "_ds", "history", "main", "summary", "splunklogger",
 }
+
+# Splunk 隨附的 lookup 檔（每台都有，lookup-table-files 仍標示為 removable）
+BUILTIN_LOOKUP_FILES = {"geo_countries.kmz", "geo_us_states.kmz"}
 
 # 內建角色
 BUILTIN_ROLES = {"admin", "power", "user", "can_delete", "splunk-system-role", "sc_admin"}

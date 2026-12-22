@@ -1,4 +1,4 @@
-"""命令列入口：uv run splunk-migrate <指令>"""
+"""命令列入口：python splunk_migrate.py <指令>（或 uv run splunk-migrate <指令>）"""
 
 from __future__ import annotations
 
@@ -69,24 +69,35 @@ def cmd_check(settings: Settings, args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def _collect_sources(src: SplunkClient, hours: int, out_dir: Path, suffix: str = "") -> None:
+    """forwarder 與 syslog（udp:/tcp:）來源清單，各寫一份 CSV。"""
+    from .sources import collect, collect_syslog, write_csv, write_syslog_csv
+
+    for title, fn, writer, name in (
+        ("forwarder（splunktcp）", collect, write_csv, "sources"),
+        ("syslog 等網路 input（udp:/tcp:）", collect_syslog, write_syslog_csv, "syslog_sources"),
+    ):
+        try:
+            rows = fn(src, hours)
+            path = out_dir / f"{name}{suffix}.csv"
+            writer(path, rows)
+            print(f"  {title} 來源：{len(rows)} 筆 → {path}")
+        except SplunkError as e:
+            print(f"  ! {title} 來源清單失敗：{e}")
+
+
 def cmd_export(settings: Settings, args: argparse.Namespace) -> int:
     from .exporter import export_all
-    from .sources import collect, write_csv
 
     run = new_run_dir(settings.exports_dir)
     print(f"匯出到 {run}")
     with _connect(_src(settings)) as src:
         result = export_all(src, run)
-        try:
-            rows = collect(src, args.source_hours)
-            write_csv(run / "sources.csv", rows)
-            print(f"  forwarder 連線來源：{len(rows)} 筆 → sources.csv")
-        except SplunkError as e:
-            print(f"  ! 連線來源清單失敗：{e}")
+        _collect_sources(src, args.source_hours, run)
     if result["errors"]:
         print(f"完成，但有 {len(result['errors'])} 類匯出失敗，詳見 raw/_errors.json")
         return 2
-    print("完成。下一步：uv run splunk-migrate transform")
+    print("完成。下一步：python splunk_migrate.py transform")
     return 0
 
 
@@ -141,13 +152,9 @@ def cmd_verify(settings: Settings, args: argparse.Namespace) -> int:
 
 
 def cmd_sources(settings: Settings, args: argparse.Namespace) -> int:
-    from .sources import collect, write_csv
-
+    print(f"近 {args.hours} 小時仍送資料到舊主機的來源：")
     with _connect(_src(settings)) as src:
-        rows = collect(src, args.hours)
-    out = Path(args.out) if args.out else settings.exports_dir / f"sources-{timestamp()}.csv"
-    write_csv(out, rows)
-    print(f"近 {args.hours} 小時仍連到舊主機的 forwarder：{len(rows)} 筆 → {out}")
+        _collect_sources(src, args.hours, settings.exports_dir, suffix=f"-{timestamp()}")
     return 0
 
 
@@ -204,9 +211,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("verify", help="比對來源紀錄與新主機現況")
     sp.add_argument("--run")
 
-    sp = sub.add_parser("sources", help="列出近期仍連到舊主機的 forwarder（唯讀）")
+    sp = sub.add_parser("sources", help="列出近期仍送資料到舊主機的 forwarder 與 syslog 來源（唯讀）")
     sp.add_argument("--hours", type=int, default=1)
-    sp.add_argument("--out")
 
     sp = sub.add_parser("cutover", help="切換日：在新主機啟用 alerts 與 inputs（預設 dry-run）")
     sp.add_argument("--run")

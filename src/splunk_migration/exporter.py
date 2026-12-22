@@ -41,7 +41,7 @@ def export_all(src: SplunkClient, run_dir: Path, log: Callable[[str], None] = pr
     for kind in KINDS:
         path = src.svc(kind.endpoint) if kind.style == "global" else src.ns(kind.endpoint)
         try:
-            entries = src.list_entries(path)
+            entries = src.list_entries(path, kind.list_params)
         except SplunkError as e:
             errors[kind.name] = str(e)
             log(f"  ! {kind.name}: {e}")

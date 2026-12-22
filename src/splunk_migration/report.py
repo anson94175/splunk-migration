@@ -79,10 +79,10 @@ def transform_report(run_dir: Path) -> str:
     lines += warn_lines or ["| - | - | 無 |"]
     lines += ["", "## 下一步", "",
               "1. 處理上面的人工項目（安裝 app、設定 LDAP bind 密碼）",
-              "2. `uv run splunk-migrate import`（dry-run）確認預計動作",
-              "3. `uv run splunk-migrate import --apply`",
+              "2. `python splunk_migrate.py import`（dry-run）確認預計動作",
+              "3. `python splunk_migrate.py import --apply`",
               "4. 匯入後建議重新啟動新主機的 Splunk，讓 conf 類設定（props / transforms / inputs）完整生效",
-              "5. `uv run splunk-migrate verify`",
+              "5. `python splunk_migrate.py verify`",
               "6. 編輯 `cutover-confirm.txt`，勾選切換日要啟用的本機檔案 / 腳本 input"]
     return "\n".join(lines) + "\n"
 

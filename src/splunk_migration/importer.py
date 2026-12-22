@@ -93,7 +93,7 @@ def import_kind(
     if not records:
         return
     path = dst.svc(kind.endpoint) if kind.style == "global" else dst.ns(kind.endpoint)
-    existing = {entry_key(e) if kind.style != "global" else ("", e["name"], "") for e in dst.list_entries(path)}
+    existing = {entry_key(e) if kind.style != "global" else ("", e["name"], "") for e in dst.list_entries(path, kind.list_params)}
     schema_cache: dict[str, Schema | None] = {}
 
     for rec in records:

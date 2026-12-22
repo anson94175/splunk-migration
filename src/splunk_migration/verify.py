@@ -26,7 +26,7 @@ def verify(dst: SplunkClient, run_dir: Path) -> dict:
             continue
         path = dst.svc(kind.endpoint) if kind.style == "global" else dst.ns(kind.endpoint)
         try:
-            entries = dst.list_entries(path)
+            entries = dst.list_entries(path, kind.list_params)
         except SplunkError as e:
             out[kind.name] = {"error": str(e)}
             continue
