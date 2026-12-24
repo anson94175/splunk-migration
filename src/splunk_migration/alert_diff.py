@@ -10,7 +10,8 @@ import re
 from .apps import mask
 from .client import SplunkClient, SplunkError
 
-SECRET_KEY = re.compile(r"url|webhook|token|password|secret|oauth|credential", re.IGNORECASE)
+SECRET_KEY = re.compile(r"url|webhook|token|password|secret|oauth|credential|auth|header", re.IGNORECASE)
+SECRET_VALUE = re.compile(r"^\s*(bearer|basic|splunk|token)\s+\S+", re.IGNORECASE)  # 驗證標頭
 
 
 def fetch(client: SplunkClient, name: str) -> list[dict]:
@@ -29,9 +30,10 @@ def _content(entry: dict) -> dict:
 def _show(key: str, value: object) -> str:
     if value is None:
         return "（沒有）"
-    text = "" if value is None else str(value)
-    is_toggle = re.fullmatch(r"action\.[^.]+", key)  # action.<名稱> 只是 0 / 1 開關
-    if text and not is_toggle and SECRET_KEY.search(key.rsplit(".", 1)[-1]):  # 只看最後一段，例如 param.url
+    text = str(value)
+    if text.strip().lower() in {"", "0", "1", "true", "false"}:  # 開關值不用遮
+        return text if text else "（空）"
+    if SECRET_VALUE.match(text) or SECRET_KEY.search(key.rsplit(".", 1)[-1]):  # key 只看最後一段，例如 param.url
         return mask(text)
     return text if text else "（空）"
 

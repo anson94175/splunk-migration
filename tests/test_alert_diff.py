@@ -17,7 +17,7 @@ def path(base):
 def test_diff_lists_only_changed_keys_and_masks_urls(router, src, dst):
     common = {"search": "index=_internal | stats count", "cron_schedule": "*/5 * * * *"}
     router.get(path(SRC)).respond(json=feed([entry(NAME, {
-        **common, "alert.track": "1", "action.mattermost": "1", "action.mattermost.param.url": OLD_HOOK,
+        **common, "alert.track": "1", "action.mattermost": "1", "action.mattermost.param.url": OLD_HOOK, "action.mattermost.param.header": "Bearer TOPSECRET99",
         "eai:acl": {"x": 1}})]))
     router.get(path(DST)).respond(json=feed([entry(NAME, {
         **common, "alert.track": "0", "action.better_webhook": "1",
@@ -29,7 +29,8 @@ def test_diff_lists_only_changed_keys_and_masks_urls(router, src, dst):
     assert "| action.better_webhook | （沒有） | 1 |" in md
     assert "cron_schedule" not in md and "eai:acl" not in md
     assert "SECRET" not in md and "mm.example.com" in md
-    assert "相同的設定 2 項，不同 5 項" in md
+    assert "| action.mattermost.param.header | （18 字元） | （沒有） |" in md
+    assert "相同的設定 2 項，不同 6 項" in md
     assert all(c.request.method == "GET" for c in router.calls if "/auth/login" not in c.request.url.path)
 
 
