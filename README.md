@@ -24,6 +24,7 @@ check → export → transform →（人工項目）→ import → verify → �
 | `sources` | 舊主機（唯讀） | 列出近期仍送資料到舊主機的 forwarder 與 syslog 送方，寫到 `exports/sources-<時間>.csv`、`exports/syslog_sources-<時間>.csv`；加 `--target` 另外列出已送到新主機的 syslog 送方 |
 | `cutover` | 新主機 | 啟用 alerts / inputs；`--rollback` 反向停用 |
 | `apps` | 新舊兩台（只讀） | 比對兩台的 app 版本與 alert action 參數 key，寫到 `exports/apps-<時間>.md`（參數值已遮蔽） |
+| `diff-alert "<名稱>"` | 新舊兩台（只讀） | 比對同名 alert / saved search 在兩台的設定差異，寫到 `exports/diff-alert-<時間>.md`（URL / token 值已遮蔽） |
 
 ## 工作機準備（Windows PowerShell）
 

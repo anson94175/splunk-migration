@@ -213,6 +213,22 @@ def cmd_cutover(settings: Settings, args: argparse.Namespace) -> int:
     return 1 if result["errors"] else 0
 
 
+def cmd_diff_alert(settings: Settings, args: argparse.Namespace) -> int:
+    from .alert_diff import compare, fetch, render
+
+    with _connect(_src(settings)) as src, _connect(_dst(settings)) as dst:
+        olds, news = fetch(src, args.name), fetch(dst, args.name)
+    out = settings.exports_dir / f"diff-alert-{timestamp()}.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    write_text_bom(out, render(args.name, olds, news))
+    if olds and news:
+        print(f"不同的設定：{len(compare(olds[0], news[0]))} 項")
+    else:
+        print(f"舊主機{'有' if olds else '沒有'}、新主機{'有' if news else '沒有'}這個 alert")
+    print(f"報告：{out}")
+    return 0
+
+
 # ---------------------------------------------------------------------------
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="splunk-migrate", description="Splunk 8.0.2 → 10.6.2.5 設定搬移工具")
@@ -244,6 +260,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("apps", help="比對兩台主機的 app 與 alert action（兩邊都只讀）")
 
+    sp = sub.add_parser("diff-alert", help="比對同名 alert / saved search 在兩台主機的設定（兩邊都只讀）")
+    sp.add_argument("name", help="alert 名稱（含空白或中文請用引號包起來）")
+
     sp = sub.add_parser("cutover", help="切換日：在新主機啟用 alerts 與 inputs（預設 dry-run）")
     sp.add_argument("--run")
     sp.add_argument("--apply", action="store_true")
@@ -254,6 +273,7 @@ def build_parser() -> argparse.ArgumentParser:
 COMMANDS = {
     "check": cmd_check, "export": cmd_export, "transform": cmd_transform, "import": cmd_import,
     "verify": cmd_verify, "sources": cmd_sources, "cutover": cmd_cutover, "apps": cmd_apps,
+    "diff-alert": cmd_diff_alert,
 }
 
 

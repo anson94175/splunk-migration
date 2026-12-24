@@ -11,6 +11,7 @@
 - `DST_TLS_CHECK_HOSTNAME` / `SRC_TLS_CHECK_HOSTNAME`：仍然驗證憑證鏈，只略過主機名稱比對，必須搭配 `*_CA_BUNDLE` 使用。適用於新主機使用 Splunk 預設憑證（沒有 SAN）並以 IP 連線的情況。
 - `check` 會顯示每台主機使用的 TLS 設定；憑證驗證失敗時，會提示可以怎麼處理。
 - `splunk_migrate.py` 免安裝啟動檔：工作機只要有 Python 3.11 以上，就能用 `python splunk_migrate.py <指令>` 執行。
+- `diff-alert "<名稱>"` 指令：比對同名 alert 在新舊主機的設定，只列出不同的項目；URL / token 類的值遮蔽，但以原始值判斷是否相同。
 - `apps` 指令：比對新舊主機的 app 版本與 alert action（參數 key、alert 使用次數），參數值一律遮蔽，寫到 `exports/apps-<時間>.md`。
 - alert action 對照改寫：`action-map.json`（可用 `ACTION_MAP_FILE` 指定）讓 `transform` 把舊 action 改寫成新 action，例如 mattermost → Better Webhook；附 `action-map.example.json`。
 - `SKIP_STEPS=users,auth`：本機帳號與 LDAP / SAML 驗證設定改由人工處理時，`import` 與 `verify` 都會略過，報告也不再列出 LDAP bind 密碼項目。
