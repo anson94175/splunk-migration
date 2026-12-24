@@ -214,19 +214,18 @@ def cmd_cutover(settings: Settings, args: argparse.Namespace) -> int:
 
 
 def cmd_diff_alert(settings: Settings, args: argparse.Namespace) -> int:
-    from .alert_diff import compare, fetch, render
+    from .alert_diff import list_all, render
 
     with _connect(_src(settings)) as src, _connect(_dst(settings)) as dst:
-        olds, news = fetch(src, args.name), fetch(dst, args.name)
+        src_all, dst_all = list_all(src), list_all(dst)
+    md, n = render(args.name, src_all, dst_all, dst_name=args.dst_name, app=args.app,
+                   src_owner=args.src_owner, dst_owner=args.dst_owner)
     out = settings.exports_dir / f"diff-alert-{timestamp()}.md"
     out.parent.mkdir(parents=True, exist_ok=True)
-    write_text_bom(out, render(args.name, olds, news))
-    if olds and news:
-        print(f"不同的設定：{len(compare(olds[0], news[0]))} 項")
-    else:
-        print(f"舊主機{'有' if olds else '沒有'}、新主機{'有' if news else '沒有'}這個 alert")
+    write_text_bom(out, md)
+    print(f"不同的設定：{n} 項" if n is not None else "無法唯一選定要比對的物件，請看報告裡的候選清單")
     print(f"報告：{out}")
-    return 0
+    return 0 if n is not None else 1
 
 
 # ---------------------------------------------------------------------------
@@ -262,6 +261,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("diff-alert", help="比對同名 alert / saved search 在兩台主機的設定（兩邊都只讀）")
     sp.add_argument("name", help="alert 名稱（含空白或中文請用引號包起來）")
+    sp.add_argument("--dst-name", help="新主機那一筆的名稱（和舊主機不同名時）")
+    sp.add_argument("--app", help="只比對這個 app 底下的物件")
+    sp.add_argument("--src-owner", help="舊主機有多筆同名時，指定 owner")
+    sp.add_argument("--dst-owner", help="新主機有多筆同名時，指定 owner")
 
     sp = sub.add_parser("cutover", help="切換日：在新主機啟用 alerts 與 inputs（預設 dry-run）")
     sp.add_argument("--run")
