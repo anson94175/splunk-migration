@@ -22,6 +22,12 @@
   }
 路由裡的欄位以 `{route.xxx}` 代入樣板；寫 hook 時會自動補上 `route.url`。
 找不到路由的 alert 保留原設定並列為人工項目。
+
+不搬移某個 action：
+  "slack": {"drop": true, "keep_alerts": ["<要保留的 alert 名稱>"]}
+drop 一律先處理，所以可以同時把另一個 action 改寫成同名的新設定（例如 slack_webhook_alert → slack），
+舊的 slack 參數不會混進來。移除後完全沒有通知的 alert 會列為人工項目。
+
 來源 action 在 alert 裡是停用狀態時不改寫，但會移除它的參數，避免舊 token 被帶到新主機。
 """
 
@@ -33,6 +39,8 @@ from pathlib import Path
 
 from .config import ConfigError
 from .records import to_bool
+
+NOT_NOTIFICATION = {"summary_index", "populate_lookup", "lookup", "logevent"}  # 只寫資料，不會通知人
 
 PLACEHOLDER = re.compile(r"\{([A-Za-z0-9_.]+)(\|json)?\}")
 
@@ -49,6 +57,11 @@ def load_action_map(path: Path) -> dict | None:
         raise ConfigError(f"{path} 最外層必須是物件")
     for src, spec in data.items():
         if src.startswith("_"):  # 以 _ 開頭的 key 當作註解
+            continue
+        if isinstance(spec, dict) and spec.get("drop") is True:
+            keep = spec.get("keep_alerts", [])
+            if not isinstance(keep, list) or not all(isinstance(n, str) for n in keep) or "to" in spec:
+                raise ConfigError(f"{path}：`{src}` 設定 drop 時不能有 to，keep_alerts 必須是 alert 名稱清單")
             continue
         if not isinstance(spec, dict) or not isinstance(spec.get("to"), str) or not spec["to"]:
             raise ConfigError(f"{path}：`{src}` 必須有字串欄位 to")
@@ -106,7 +119,7 @@ def _load_routes(path: Path, src: str, spec: dict) -> None:
 
 
 def target_actions(action_map: dict | None) -> set[str]:
-    return {spec["to"] for spec in (action_map or {}).values()}
+    return {spec["to"] for spec in (action_map or {}).values() if "to" in spec}
 
 
 class MissingParam(KeyError):
@@ -124,12 +137,37 @@ def render(template: str, values: dict[str, str]) -> str:
     return PLACEHOLDER.sub(sub, template)
 
 
+def _drop_actions(rec: dict, action_map: dict) -> None:
+    c = rec["content"]
+    dropped = False
+    for src, spec in action_map.items():
+        if not spec.get("drop") or rec.get("name") in spec.get("keep_alerts", []):
+            continue
+        names = [a.strip() for a in str(c.get("actions", "")).split(",") if a.strip()]
+        enabled = to_bool(c.get(f"action.{src}", src in names))
+        for k in [k for k in c if k == f"action.{src}" or k.startswith(f"action.{src}.")]:
+            del c[k]
+        if src in names:
+            c["actions"] = ",".join(a for a in names if a != src)
+        if enabled:
+            dropped = True
+            rec["warnings"].append(f"alert action `{src}` 依對照檔不搬移")
+            rec.setdefault("action_rewrites", []).append({"from": src, "to": "", "route": "不搬移", "ok": True})
+    if dropped:
+        remaining = {m.group(1) for k, v in c.items() if (m := re.fullmatch(r"action\.([^.]+)", k)) and to_bool(v)}
+        if not remaining - NOT_NOTIFICATION:
+            rec["manual"].append("移除 alert action 後沒有任何通知，請指定新的通知方式")
+
+
 def apply_action_map(rec: dict, action_map: dict | None) -> None:
     """就地改寫一筆 savedsearch 紀錄。"""
     if not action_map:
         return
+    _drop_actions(rec, action_map)
     c = rec["content"]
     for src, spec in action_map.items():
+        if spec.get("drop"):
+            continue
         prefix = f"action.{src}."
         src_keys = [k for k in c if k == f"action.{src}" or k.startswith(prefix)]
         names = [a.strip() for a in str(c.get("actions", "")).split(",") if a.strip()]

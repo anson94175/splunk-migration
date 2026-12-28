@@ -68,15 +68,47 @@ def test_without_map_nothing_changes_and_disabled_action_leaks_nothing():
     assert c["actions"] == "slack"
 
 
-def test_slack_webhook_alert_is_kept_next_to_better_webhook():
-    """slack_webhook_alert 沿用舊主機設定，不受 mattermost 改寫影響。"""
-    keep = {"action.slack_webhook_alert": "1", "action.slack_webhook_alert.param.slack_webhook_name": "noc",
-            "action.slack_webhook_alert.param.message": "$name$"}
-    recs, _ = transform_entries(K["savedsearches"], [alert({**keep, "actions": "mattermost,slack,slack_webhook_alert"})],
-                                None, set(), AMAP)
-    c = recs[0]["content"]
-    assert {k: c[k] for k in keep} == keep
-    assert c["action.better_webhook"] == "1" and c["actions"] == "better_webhook,slack,slack_webhook_alert"
+# --- 使用者故事：新主機一律用 slack；slack_webhook_alert 轉成 slack，舊主機原有的 slack 不搬移 -----------
+SLACK_MAP = {"slack_webhook_alert": {"to": "slack", "params": {"param.message": "{param.message}"}},  # 順序不影響結果
+             **AMAP, "slack": {"drop": True, "keep_alerts": ["F5-HA-Failover"]}}
+OLD_SLACK = {"action.slack": "1", "action.slack.param.channel": "#old", "action.slack.param.message": "old slack"}
+SWA = {"action.slack_webhook_alert": "1", "action.slack_webhook_alert.param.slack_webhook_name": "noc",
+       "action.slack_webhook_alert.param.message": "from swa"}
+
+
+def convert(name, content):
+    recs, _ = transform_entries(K["savedsearches"], [entry(name, {"search": "x", **content})], None, set(), SLACK_MAP)
+    return recs[0]
+
+
+def test_slack_webhook_alert_becomes_slack_without_old_slack_settings():
+    a = alert({**OLD_SLACK, **SWA, "actions": "mattermost,slack,slack_webhook_alert"})
+    c = convert("a1", a["content"])["content"]
+    assert {k: v for k, v in c.items() if "slack" in k} == {"action.slack": "1", "action.slack.param.message": "from swa"}
+    assert c["action.better_webhook"] == "1" and set(c["actions"].split(",")) == {"better_webhook", "slack"}
+
+
+def test_original_slack_is_not_migrated_but_mattermost_still_notifies():
+    a = alert({**OLD_SLACK, "actions": "mattermost,slack"})
+    rec = convert("a2", a["content"])
+    assert not any(k.startswith("action.slack") for k in rec["content"])
+    assert rec["content"]["actions"] == "better_webhook" and rec["manual"] == []
+
+
+def test_excepted_alert_keeps_slack_and_silent_alert_is_flagged():
+    kept = convert("F5-HA-Failover", {**OLD_SLACK, "actions": "slack"})
+    assert {k: kept["content"][k] for k in OLD_SLACK} == OLD_SLACK and kept["manual"] == []
+    silent = convert("other", {**OLD_SLACK, "action.summary_index": "1"})
+    assert "沒有任何通知" in silent["manual"][0]
+    assert convert("mailed", {**OLD_SLACK, "action.email": "1"})["manual"] == []
+
+
+@pytest.mark.parametrize("spec", [{"drop": True, "to": "slack"}, {"drop": True, "keep_alerts": "F5"}])
+def test_bad_drop_rule_is_rejected(tmp_path, spec):
+    p = tmp_path / "action-map.json"
+    p.write_text(json.dumps({"slack": spec}), encoding="utf-8")
+    with pytest.raises(ConfigError, match="drop"):
+        load_action_map(p)
 
 
 def test_report_counts_rewritten_and_unrewritten_alerts(tmp_path):
@@ -85,7 +117,7 @@ def test_report_counts_rewritten_and_unrewritten_alerts(tmp_path):
                                 None, set(), amap)
     write_json(tmp_path / "converted" / "savedsearches.json", recs)
     md = transform_report(tmp_path)
-    assert "已改寫 2 個、未改寫 1 個" in md
+    assert "已改寫 2 個、不搬移 0 個、未改寫 1 個" in md
     assert "| mattermost | better_webhook | Security-Alert | 2 |" in md and "**未改寫**：search/a3" in md
     assert "OLD-TOKEN" not in md
 

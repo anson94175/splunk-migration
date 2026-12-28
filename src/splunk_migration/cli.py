@@ -112,7 +112,7 @@ def cmd_transform(settings: Settings, args: argparse.Namespace) -> int:
 
     action_map = load_action_map(settings.action_map_file)
     if action_map:
-        pairs = ", ".join(f"{k} → {v['to']}" for k, v in action_map.items())
+        pairs = ", ".join(f"{k} → {v.get('to', '不搬移')}" for k, v in action_map.items())
         print(f"套用 alert action 對照檔 {settings.action_map_file}：{pairs}")
     summary = transform_run(run, action_map)
     write_text_bom(run / "report.md", transform_report(run, settings.skip_steps))

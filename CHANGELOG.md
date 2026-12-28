@@ -7,6 +7,14 @@
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
+### Added
+- `action-map.json` 支援 `drop` 與 `keep_alerts`：不搬移某個 alert action，可指定例外的 alert；移除後沒有任何通知的 alert 列為人工項目。用於舊主機的 `slack` 不搬移、`slack_webhook_alert` 改寫成 `slack`。
+
+### Changed
+- README：新主機不再安裝 `TA-slack-webhook-alert`；`abuseipdb_check` 需指定 Python 3.9。
+
 ## [0.2.0] - 2026-12-28
 
 ### Added
@@ -72,6 +80,7 @@
 - 舊主機唯讀保護：用戶端層級會拒絕所有對來源端的寫入請求。
 - 依版本自動選擇 Search API：8.x 用 v1，9.x 以上用 v2。
 
-[Unreleased]: https://github.com/anson94175/splunk-migration/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/anson94175/splunk-migration/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/anson94175/splunk-migration/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/anson94175/splunk-migration/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/anson94175/splunk-migration/releases/tag/v0.1.0

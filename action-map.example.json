@@ -21,5 +21,17 @@
       "param.body_format": "{\n  \"username\": \"Splunk Alert\",\n  \"icon_url\": \"https://lh3.googleusercontent.com/-4Lhp8AoYN2M/Xd9amnkmdbI/AAAAAAAADSg/PJom9-OESvgzNar7OYLjHImzVvyTzwIsQCLcBGAsYHQ/h120/Bird.png\",\n  \"text\": {param.message|json}\n}",
       "param.flatten_mv": "0"
     }
+  },
+  "slack": {
+    "drop": true,
+    "keep_alerts": [
+      "F5-HA-Failover"
+    ]
+  },
+  "slack_webhook_alert": {
+    "to": "slack",
+    "params": {
+      "param.message": "{param.message}"
+    }
   }
 }

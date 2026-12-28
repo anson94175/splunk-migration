@@ -32,9 +32,9 @@ def _rewrite_section(records: list[dict]) -> list[str]:
     done = Counter((o["from"], o["to"], o["route"]) for _, o in items if o["ok"])
     failed = [(rec, o) for rec, o in items if not o["ok"]]
     lines = ["", "## alert action 改寫結果", "",
-             f"已改寫 {sum(done.values())} 個、未改寫 {len(failed)} 個（未改寫的保留原設定，見人工處理項目）。", "",
-             "| 舊 action | 新 action | webhook | alert 數 |", "|---|---|---|---:|"]
-    lines += [f"| {a} | {b} | {_md_escape(r) or '—'} | {n} |" for (a, b, r), n in sorted(done.items())]
+             f"已改寫 {sum(n for (_, b, _r), n in done.items() if b)} 個、不搬移 {sum(n for (_, b, _r), n in done.items() if not b)} 個、未改寫 {len(failed)} 個（未改寫的保留原設定，見人工處理項目）。", "",
+             "| 舊 action | 新 action | webhook / 處理 | alert 數 |", "|---|---|---|---:|"]
+    lines += [f"| {a} | {b or '—'} | {_md_escape(r) or '—'} | {n} |" for (a, b, r), n in sorted(done.items())]
     lines += [f"| {o['from']} | **未改寫**：{_md_escape(label(rec))} | | |" for rec, o in failed]
     return lines
 

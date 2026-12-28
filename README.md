@@ -90,11 +90,16 @@ python splunk_migrate.py transform
 打開 `exports\<時間>\report.md`，依序處理：
 
 - **App / TA**：工具不會搬 app。請先到 Splunkbase 下載相容 10.6 的版本，裝到新主機；自行開發的 app 要先改成 Python 3。新主機上沒有的 app，它底下的物件在 import 時會被略過。
-- **沿用舊主機的告警 app**（`TA-slack-webhook-alert`、`abuseipdb_check`）：以舊主機的 app 資料夾為準，不要直接換成 Splunkbase 上名稱相近的 app。
-  1. 從舊主機複製 `etc\apps\<app>`（只複製，不修改舊主機），先確認程式相容 Python 3 與 10.6，再放到新主機的 `etc\apps\`。
-  2. 非機密設定可以沿用舊的 `local\*.conf`。webhook URL、API key 請在新主機的 app 設定頁重新輸入：舊主機加密過的值綁定該主機的 `splunk.secret`，不能直接搬。
-  3. Slack webhook 的名稱必須和舊主機完全相同，因為 alert 以 `param.slack_webhook_name` 引用。
-  4. 重新啟動新主機。
+- **Slack 告警**：新主機不安裝 `TA-slack-webhook-alert`，一律用 `slack` app。對照檔（見 `action-map.example.json`）的規則：
+  - `slack_webhook_alert` 改寫成 `slack`，沿用原本的訊息。
+  - 舊主機原有的 `slack` 設定不搬移（`"drop": true`），`keep_alerts` 列出的 alert 例外。
+  - 移除後完全沒有通知的 alert 會列為人工項目。
+  - webhook 名稱與 URL 的對應不在 alert 裡。先執行 `python splunk_migrate.py channels --action slack_webhook_alert --param param.slack_webhook_name`，看這些 alert 用了哪幾個 webhook，再把對應的 URL 設定到新主機的 `slack` app。
+  - 轉過來的 alert 沒有頻道設定，所以新主機的 `slack` app 要設定 **webhook URL**，不要設定 OAuth token（app 會優先用 token，而 token 模式需要頻道）。用了多個 webhook 時，全域設定只能放一個，其他的要在 alert 裡個別覆寫。
+- **沿用 `abuseipdb_check`**：
+  1. 從舊主機複製 `etc\apps\abuseipdb_check`（只複製，不修改舊主機），放到新主機的 `etc\apps\`。
+  2. 內附的函式庫不相容 Python 3.13，請在新主機 `local\commands.conf` 的 `[abuseip]` 設定 `python.required = 3.9`。Splunk 10.9 已移除 Python 3.9，升級前要先更新這個 app。
+  3. 建立 `local\config.json`（格式同 `default\config.json`）並填入 API key，再重新啟動新主機。
 - **`slack` app 的全域設定**（webhook URL 或 token）工具不會搬，請在新主機的 app 設定頁設定。
 - **app 比對**：執行 `python splunk_migrate.py apps`，確認 alert 用到的 action 在新主機都有。
 - **alert action 換成別的 app**（例如 mattermost 改用 Better Webhook）：依 `apps-*.md` 的參數 key，把程式資料夾的 `action-map.example.json` 複製成 `action-map.json` 並修改，再重跑 `transform`。報告的「alert action 改寫結果」會列出每個 webhook 對應幾個 alert、有幾個未改寫。
