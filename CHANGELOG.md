@@ -7,6 +7,16 @@
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-28
+
+### Added
+- 匯入報告列出每個預計 / 已執行的動作（類別、物件、建立或更新）。
+
+### Fixed
+- `import --overwrite` 會把 10.x 新增的預設欄位（例如 `schedule_as`、`durable.*`、`dispatch.allow_partial_results`）清成空值：Splunk 的物件清單不包含 `[default]`，工具誤判成有人改過。改為另外查詢 `[default]`；查不到時不清空來源不明的欄位，並在報告中標示。
+- 舊主機的 `[default]` 同樣改為另外查詢，不再把 8.0.2 的預設值一起搬到新主機。
+- 同時搬移的同名物件（例如共用與私人各一份）不再列為「同名但位置不同」。
+
 ## [0.3.0] - 2026-12-28
 
 ### Added
@@ -80,7 +90,8 @@
 - 舊主機唯讀保護：用戶端層級會拒絕所有對來源端的寫入請求。
 - 依版本自動選擇 Search API：8.x 用 v1，9.x 以上用 v2。
 
-[Unreleased]: https://github.com/anson94175/splunk-migration/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/anson94175/splunk-migration/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/anson94175/splunk-migration/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/anson94175/splunk-migration/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/anson94175/splunk-migration/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/anson94175/splunk-migration/releases/tag/v0.1.0

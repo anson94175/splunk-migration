@@ -7,9 +7,9 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .catalog import KINDS
+from .catalog import BUILTIN_ALERT_ACTIONS, KINDS, Kind
 from .client import SplunkClient, SplunkError
-from .records import entry_key, record_key, remap_missing_owner, to_bool
+from .records import conf_defaults, entry_key, record_key, remap_missing_owner, to_bool
 from .store import read_json, timestamp, write_json
 
 ACTION_SWITCH = re.compile(r"action\.[^.]+")
@@ -32,17 +32,51 @@ def same_value(a: Any, b: Any) -> bool:
     return _norm(a) == _norm(b)
 
 
+def fetch_conf_defaults(client: SplunkClient, kind: Kind, entries: list[dict]) -> dict | None:
+    """conf 檔的 [default] 值；取不到時回傳 None。
+
+    物件清單通常不會包含 [default]，所以清單裡沒有時要另外查（只送 GET）。
+    """
+    found = conf_defaults(entries)
+    if found is not None:
+        return found
+    conf = kind.endpoint.split("conf-", 1)[1]
+    try:
+        hits = client.list_entries(client.ns(kind.endpoint, "nobody", "system", "default"))
+        found = conf_defaults(hits)
+        if found:
+            return found
+    except SplunkError:
+        pass
+    try:  # properties/<conf>/<stanza>：每個 entry 是一個欄位，content 就是值
+        hits = client.list_entries(client.ns(f"properties/{conf}", "nobody", "system", "default"))
+        return {e["name"]: e["content"] for e in hits if not isinstance(e.get("content", {}), dict)} or None
+    except SplunkError:
+        return None
+
+
+def _enabled_custom_action(key: str, content: dict) -> bool:
+    """key 屬於新主機上已啟用的非內建 alert action（例如 action.mattermost.param.url）。"""
+    parts = key.split(".")
+    return (parts[0] == "action" and len(parts) > 1 and parts[1] not in BUILTIN_ALERT_ACTIONS
+            and to_bool(content.get(f"action.{parts[1]}")))
+
+
 def leftover_resets(payload: dict, target_entry: dict, target_defaults: dict | None) -> dict:
     """新主機有、舊主機沒有自訂的欄位 → 要還原成的值（新主機的預設值）。
 
     只處理完全在 local 定義的物件（removable）；app 內建物件的值是 10.x 自己的預設，不能動。
+    不知道預設值時（None），無法分辨「有人改過」和「10.x 新增的預設值」，只還原已啟用的自訂 alert action。
     """
     if not (target_entry.get("acl") or {}).get("removable"):
         return {}
     defaults = target_defaults or {}
+    content = target_entry.get("content") or {}
     out = {}
-    for key, value in (target_entry.get("content") or {}).items():
+    for key, value in content.items():
         if key in payload or key == "disabled" or key.startswith("eai:"):
+            continue
+        if target_defaults is None and not _enabled_custom_action(key, content):
             continue
         fallback = "0" if ACTION_SWITCH.fullmatch(key) else ""
         default = defaults.get(key, fallback)
@@ -76,12 +110,13 @@ def enabled_input_names(entries: list[dict]) -> set[str]:
     return {stanza_key(e["name"]) for e in entries if is_enabled(e)}
 
 
-def same_name_elsewhere(rec: dict, entries: list[dict]) -> list[str]:
-    """同名但在其他 app，或屬於私人物件的本機自訂物件。"""
+def same_name_elsewhere(rec: dict, entries: list[dict],
+                        migrated: set[tuple[str, str, str]] | None = None) -> list[str]:
+    """同名但在其他 app，或屬於私人物件的本機自訂物件；migrated 是這次也會搬移的物件，不算衝突。"""
     out = []
     for e in entries:
         acl = e.get("acl") or {}
-        if e["name"] != rec["name"] or not acl.get("removable") or entry_key(e) == record_key(rec):
+        if e["name"] != rec["name"] or not acl.get("removable") or entry_key(e) in {record_key(rec)} | (migrated or set()):
             continue
         out.append(f"app={acl.get('app', '')} owner={acl.get('owner', '')} sharing={acl.get('sharing', '')}"
                    f"（{'啟用' if is_enabled(e) else '停用'}）")

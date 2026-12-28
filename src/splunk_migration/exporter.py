@@ -9,7 +9,7 @@ from pathlib import Path
 from .catalog import KINDS
 from .client import SplunkClient, SplunkError
 from .handlers import auth, kvstore, lookups, users
-from .records import conf_defaults
+from .overwrite import fetch_conf_defaults
 from .store import write_json
 
 
@@ -40,7 +40,7 @@ def export_all(src: SplunkClient, run_dir: Path, log: Callable[[str], None] = pr
             continue
         write_json(raw / f"{kind.name}.json", entries)
         if kind.style == "conf":
-            defaults = conf_defaults(entries)
+            defaults = fetch_conf_defaults(src, kind, entries)
             if defaults is not None:
                 write_json(raw / "_defaults" / f"{kind.name}.json", defaults)
         counts[kind.name] = len(entries)

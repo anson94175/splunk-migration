@@ -13,8 +13,8 @@ from pathlib import Path
 from .catalog import KINDS
 from .client import SplunkClient, SplunkError
 from .handlers import kvstore
-from .overwrite import content_diff
-from .records import conf_defaults, entry_key, label, record_key, remap_missing_owner
+from .overwrite import content_diff, fetch_conf_defaults
+from .records import entry_key, label, record_key, remap_missing_owner
 from .store import read_json
 from .transform import is_custom
 
@@ -58,7 +58,7 @@ def verify(dst: SplunkClient, run_dir: Path, skip_steps: frozenset[str] = frozen
         }
         if kind.style == "conf":
             by_key = {entry_key(e): e for e in entries}
-            defaults = conf_defaults(entries)
+            defaults = fetch_conf_defaults(dst, kind, entries) if records else None
             diffs = []
             for r in records:
                 current = by_key.get(record_key(r))
@@ -66,6 +66,7 @@ def verify(dst: SplunkClient, run_dir: Path, skip_steps: frozenset[str] = frozen
                 if fields:
                     diffs.append({"target": label(r), "fields": fields})
             out[kind.name]["content_diff"] = diffs
+            out[kind.name]["defaults_unknown"] = bool(records) and defaults is None
 
     # lookups
     lk = read_json(conv / "lookups.json", []) or []

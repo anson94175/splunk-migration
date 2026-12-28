@@ -16,7 +16,7 @@ ACTION_ZH = {
     "skipped_exists": "已存在略過", "skipped_missing_app": "缺 app 略過",
     "skipped_external": "外部帳號略過", "unchanged": "內容相同", "manual": "需人工", "error": "錯誤",
     "owner_remapped": "擁有者改 nobody", "skipped_by_setting": "依設定不搬移",
-    "same_name_elsewhere": "同名但位置不同",
+    "same_name_elsewhere": "同名但位置不同", "defaults_unknown": "取不到預設值",
 }
 
 
@@ -61,6 +61,11 @@ def transform_report(run_dir: Path, skip_steps: frozenset[str] = frozenset()) ->
     if errors:
         lines += ["", "## 匯出錯誤", ""]
         lines += [f"- **{k}**：{_md_escape(v)}" for k, v in errors.items()]
+
+    no_defaults = [k.name for k in KINDS if k.style == "conf" and read_json(conv / f"{k.name}.json")
+                   and not (raw / "_defaults" / f"{k.name}.json").is_file()]
+    if no_defaults:
+        lines += ["", f"> 取不到舊主機的 [default]：{', '.join(no_defaults)}。這些類別會連同 8.0.2 的預設值一起搬移。"]
 
     # App 清單
     apps = read_json(raw / "apps.json", []) or []
@@ -120,6 +125,10 @@ def import_report(res: Results, *, apply: bool, overwrite: bool) -> str:
     for kind, counter in res.counts().items():
         detail = "、".join(f"{ACTION_ZH.get(a, a)} {n}" for a, n in sorted(counter.items()))
         lines.append(f"| {kind} | {detail} |")
+    changes = [i for i in res.items if i["action"] in {"planned_create", "planned_update", "created", "updated"}]
+    lines += ["", f"## {'已執行' if apply else '預計'}的動作（{len(changes)}）", "",
+              "| 類別 | 物件 | 動作 |", "|---|---|---|"]
+    lines += [f"| {i['kind']} | {_md_escape(i['target'])} | {ACTION_ZH[i['action']]} |" for i in changes] or ["| - | - | 無 |"]
     errs = res.errors()
     lines += ["", f"## 錯誤（{len(errs)}）", "", "| 類別 | 物件 | 訊息 |", "|---|---|---|"]
     lines += [f"| {e['kind']} | {_md_escape(e['target'])} | {_md_escape(e['detail'])} |" for e in errs] or ["| - | - | 無 |"]
@@ -139,7 +148,7 @@ def import_report(res: Results, *, apply: bool, overwrite: bool) -> str:
     kept = [i for i in res.items if i["kind"] == "inputs" and i["detail"].startswith("新主機已啟用")]
     if kept:
         lines += ["", f"## 維持啟用的 input（{len(kept)}）", ""] + [f"- {_md_escape(i['target'])}" for i in kept]
-    others = [i for i in res.items if i["action"] in {"manual", "skipped_missing_app", "skipped_by_setting"}]
+    others = [i for i in res.items if i["action"] in {"manual", "skipped_missing_app", "skipped_by_setting", "defaults_unknown"}]
     lines += ["", f"## 略過與人工項目（{len(others)}）", "", "| 類別 | 物件 | 說明 |", "|---|---|---|"]
     lines += [f"| {i['kind']} | {_md_escape(i['target'])} | {_md_escape(i['detail'])} |" for i in others] or ["| - | - | 無 |"]
     remapped = [i for i in res.items if i["action"] == "owner_remapped"]
@@ -166,6 +175,8 @@ def verify_report(result: dict) -> str:
             continue
         if v["missing"]:
             lines += ["", f"### {k}：目標端缺少", ""] + [f"- {_md_escape(x)}" for x in v["missing"]]
+        if v.get("defaults_unknown"):
+            lines += ["", f"> {k}：取不到新主機的 [default]，新主機多改的欄位可能沒有列出來。"]
         if v.get("content_diff"):
             lines += ["", f"### {k}：內容和舊主機不同（只列欄位名稱）", "", "| 物件 | 欄位 |", "|---|---|"]
             lines += [f"| {_md_escape(d['target'])} | {_md_escape(', '.join(d['fields']))} |" for d in v["content_diff"]]

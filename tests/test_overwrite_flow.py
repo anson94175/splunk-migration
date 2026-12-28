@@ -24,10 +24,18 @@ NAME = "當日log量百分比已超過80%"
 AMAP = {"mattermost": {"to": "better_webhook", "params": {"param.url": "https://mm/hooks/NEW"}}}
 
 
+DEFAULT_10X = {"alert.suppress.period": "", "cron_schedule": "", "schedule_as": "auto", "durable.lag_time": "0",
+               "dispatch.allow_partial_results": "1", "action.email.pdf.footer_enabled": "1"}  # 後四個是 10.x 新增的
+NEW_10X = {k: v for k, v in DEFAULT_10X.items() if v}
+
+
 class FakeSplunk:
+    """和真的 Splunk 一樣：清單不包含 [default]，要另外查。default_api 決定哪個端點查得到。"""
+
+    default_api = "configs"
+
     def __init__(self, router):
-        self.conf = {"savedsearches": [entry("default", {"alert.suppress.period": "", "cron_schedule": ""}, app="system",
-                                             removable=False)], "inputs": []}
+        self.conf = {"savedsearches": [], "inputs": []}
         self.lookup_csv = None
         router.route(host="dst.example").mock(side_effect=self.handle)
 
@@ -51,6 +59,12 @@ class FakeSplunk:
             name = parts[-2] if conf == "savedsearches" else f"{parts[-3]}://{parts[-2]}"
             self.find(conf, name, parts[2])["content"]["disabled"] = "0" if parts[-1] == "enable" else "1"
             return response(200, json={})
+        if parts[-1] == "default" and req.method == "GET":
+            if self.default_api != ("configs" if "configs" in parts else "properties"):
+                return response(404, json={"messages": [{"text": "not found"}]})
+            if self.default_api == "configs":
+                return response(200, json=feed([entry("default", DEFAULT_10X, app="system", removable=False)]))
+            return response(200, json=feed([{"name": k, "content": v} for k, v in DEFAULT_10X.items()]))
         if parts[3] != "configs" or parts[4][5:] not in self.conf:
             return response(200, json=feed([]))
         items = self.conf[parts[4][5:]]
@@ -71,7 +85,8 @@ def splunk(router, dst):
     s.conf["savedsearches"].append(entry(NAME, {
         "search": "index=old", "cron_schedule": "*/1 * * * *", "alert.suppress.period": "60s", "disabled": "0",
         "action.better_webhook": "1", "action.better_webhook.param.url": "https://mm/hooks/HAND-MADE",
-        "action.webhook": "1"}, owner="jimmy"))
+        "action.webhook": "1", "action.old_chat": "1", "action.old_chat.param.header": "Bearer HAND",
+        **NEW_10X}, owner="jimmy"))
     s.conf["inputs"].append(entry("udp://514", {"sourcetype": "wrong", "disabled": "0"}, app="launcher"))
     return s
 
@@ -111,13 +126,14 @@ def test_old_host_wins_then_cutover_and_rollback(router, dst, splunk, run_dir):
     c = hit["content"]
     assert (c["search"], c["cron_schedule"], c["alert.suppress.period"]) == ("index=_internal", "*/10 * * * *", "")
     assert c["action.better_webhook.param.url"] == "https://mm/hooks/NEW" and c["action.webhook"] == "0"
-    assert "OLD" not in json.dumps(c) and hit["acl"]["owner"] == "nobody"
+    assert {k: c[k] for k in NEW_10X} == NEW_10X  # 10.x 預設值不動
+    assert "HAND" not in json.dumps(c) and "OLD" not in json.dumps(c) and hit["acl"]["owner"] == "nobody"
     assert c["disabled"] == "1"  # alert 停用到 cutover
     udp = splunk.find("inputs", "udp://514", "launcher")["content"]
     assert udp == {"sourcetype": "syslog", "disabled": "0"}  # 內容覆蓋，但收 syslog 不中斷
 
     md = import_report(res, apply=True, overwrite=True)
-    assert "action.webhook, alert.suppress.period" in md and "維持啟用的 input（1）" in md
+    assert "action.webhook" in md and "schedule_as" not in md and "維持啟用的 input（1）" in md
     after = verify(dst, run_dir)
     assert is_clean(after), after
 
@@ -197,3 +213,27 @@ def test_app_builtin_values_are_never_reset():
     assert leftover_resets({"TRUNCATE": "0"}, builtin, {"SHOULD_LINEMERGE": "1"}) == {}
     assert leftover_resets({"TRUNCATE": "0"}, {**builtin, "acl": {"removable": True}},
                            {"SHOULD_LINEMERGE": "1"}) == {"SHOULD_LINEMERGE": "1"}
+
+
+# --- 使用者故事：真機 dry-run 發現清單沒有 [default]，10.x 新增的預設值差點被清空 -----------------------
+@pytest.mark.parametrize("api, suppress", [("configs", ""), ("properties", ""), ("none", "60s")])
+def test_new_10x_defaults_are_never_blanked(router, dst, splunk, run_dir, api, suppress):
+    splunk.default_api = api
+    res = run_import(dst, run_dir)
+    c = splunk.find("savedsearches", NAME)["content"]
+    assert {k: c[k] for k in NEW_10X} == NEW_10X
+    assert c["action.old_chat"] == "0" and c["action.old_chat.param.header"] == ""  # 舊 token 一律清掉
+    assert c["alert.suppress.period"] == suppress
+    unknown = [i["kind"] for i in res.items if i["action"] == "defaults_unknown"]
+    assert unknown == (["savedsearches", "inputs"] if api == "none" else [])
+    assert ("取不到新主機的 [default]" in verify_report(verify(dst, run_dir))) == (api == "none")
+
+
+def test_same_name_objects_migrated_together_are_not_reported(router, dst, splunk, run_dir):
+    """舊主機同時有共用與私人的同名物件，兩個都會搬移，不算衝突。"""
+    path = run_dir / "converted" / "savedsearches.json"
+    recs = json.loads(path.read_text(encoding="utf-8"))
+    write_json(path, [*recs, {**recs[0], "owner": "admin", "sharing": "user"}])
+    res = run_import(dst, run_dir, apply=False)
+    assert not [i for i in res.items if i["action"] == "same_name_elsewhere"]
+    assert f"| savedsearches | search/{NAME} | 預計更新 |" in import_report(res, apply=False, overwrite=True)

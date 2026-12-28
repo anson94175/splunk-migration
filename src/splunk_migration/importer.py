@@ -24,12 +24,12 @@ from .handlers import auth, kvstore, lookups, users
 from .overwrite import (
     backup_targets,
     enabled_input_names,
+    fetch_conf_defaults,
     leftover_resets,
     same_name_elsewhere,
     stanza_key,
 )
 from .records import (
-    conf_defaults,
     entry_key,
     label,
     ns_owner,
@@ -120,7 +120,10 @@ def import_kind(
     path = dst.svc(kind.endpoint) if kind.style == "global" else dst.ns(kind.endpoint)
     entries = dst.list_entries(path, kind.list_params)
     existing = {entry_key(e) if kind.style != "global" else ("", e["name"], ""): e for e in entries}
-    defaults = conf_defaults(entries) if kind.style == "conf" else None
+    defaults = fetch_conf_defaults(dst, kind, entries) if kind.style == "conf" and overwrite else None
+    if kind.style == "conf" and overwrite and defaults is None:
+        res.add(kind.name, "*", "defaults_unknown", "取不到新主機的 [default]，新主機多改的欄位可能沒有還原")
+    migrated = {record_key(r) for r in records}
     enabled_inputs = enabled_input_names(entries) if kind.name == "inputs" else set()
     schema_cache: dict[str, Schema | None] = {}
 
@@ -135,7 +138,7 @@ def import_kind(
             res.add(kind.name, target, "skipped_missing_app", f"目標端沒有 app `{rec['app']}`，請先安裝")
             continue
         if kind.style != "global":
-            others = same_name_elsewhere(rec, entries)
+            others = same_name_elsewhere(rec, entries, migrated)
             if others:
                 res.add(kind.name, target, "same_name_elsewhere", "；".join(others))
         current = existing.get(record_key(rec))
