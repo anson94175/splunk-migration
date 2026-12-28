@@ -65,7 +65,7 @@ def transform_report(run_dir: Path, skip_steps: frozenset[str] = frozenset()) ->
     no_defaults = [k.name for k in KINDS if k.style == "conf" and read_json(conv / f"{k.name}.json")
                    and not (raw / "_defaults" / f"{k.name}.json").is_file()]
     if no_defaults:
-        lines += ["", f"> 取不到舊主機的 [default]：{', '.join(no_defaults)}。這些類別會連同 8.0.2 的預設值一起搬移。"]
+        lines += ["", f"> 取不到舊主機的 [default]：{', '.join(no_defaults)}。這些類別會連同 8.0.2 的預設值一起搬移；如果該設定檔本來就沒有 [default]，可以忽略。"]
 
     # App 清單
     apps = read_json(raw / "apps.json", []) or []

@@ -24,8 +24,8 @@ from .handlers import auth, kvstore, lookups, users
 from .overwrite import (
     backup_targets,
     enabled_input_names,
-    fetch_conf_defaults,
     leftover_resets,
+    reset_defaults,
     same_name_elsewhere,
     stanza_key,
 )
@@ -120,8 +120,8 @@ def import_kind(
     path = dst.svc(kind.endpoint) if kind.style == "global" else dst.ns(kind.endpoint)
     entries = dst.list_entries(path, kind.list_params)
     existing = {entry_key(e) if kind.style != "global" else ("", e["name"], ""): e for e in entries}
-    defaults = fetch_conf_defaults(dst, kind, entries) if kind.style == "conf" and overwrite else None
-    if kind.style == "conf" and overwrite and defaults is None:
+    defaults = reset_defaults(dst, kind, entries) if kind.style == "conf" and overwrite else None
+    if kind.style == "conf" and overwrite and defaults is None and any(record_key(r) in existing for r in records):
         res.add(kind.name, "*", "defaults_unknown", "取不到新主機的 [default]，新主機多改的欄位可能沒有還原")
     migrated = {record_key(r) for r in records}
     enabled_inputs = enabled_input_names(entries) if kind.name == "inputs" else set()

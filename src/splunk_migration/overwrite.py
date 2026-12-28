@@ -13,6 +13,9 @@ from .records import conf_defaults, entry_key, record_key, remap_missing_owner, 
 from .store import read_json, timestamp, write_json
 
 ACTION_SWITCH = re.compile(r"action\.[^.]+")
+SECRET_SETTING = re.compile(r"password|token|secret|url|credential|header", re.IGNORECASE)
+# 內建 action 裡可以直接清空的文字欄位；其他欄位（布林、數字）清空可能不合法
+CLEARABLE = re.compile(r"action\.email\.(to|cc|bcc|from|reply_to|subject(\..+)?|message\..+|footer\.text)")
 
 
 class BackupError(RuntimeError):
@@ -55,6 +58,28 @@ def fetch_conf_defaults(client: SplunkClient, kind: Kind, entries: list[dict]) -
         return None
 
 
+def reset_defaults(client: SplunkClient, kind: Kind, entries: list[dict]) -> dict | None:
+    """還原欄位時用的預設值。saved search 的 action.<名稱>.<欄位> 預設值在 alert_actions.conf，要另外合併。"""
+    defaults = fetch_conf_defaults(client, kind, entries)
+    if kind.name != "savedsearches" or defaults is None:
+        return defaults
+    merged = {"dispatchAs": "owner"}  # 規格書的預設值，不在 [default] 裡
+    try:
+        for e in client.list_entries(client.ns("configs/conf-alert_actions")):
+            for k, v in (e.get("content") or {}).items():
+                if not k.startswith("eai:") and k != "disabled" and not SECRET_SETTING.search(k):
+                    merged[f"action.{e['name']}.{k}"] = v
+    except SplunkError:
+        pass  # 查不到時，leftover_resets 會保留無法判斷的欄位
+    return {**merged, **defaults}
+
+
+def _unknown_action_setting(key: str) -> bool:
+    """不知道預設值、也不能直接清空的 alert action 欄位，例如 action.email.use_tls。"""
+    parts = key.split(".")
+    return (parts[0] == "action" and len(parts) > 2 and parts[2] != "param" and not CLEARABLE.fullmatch(key))
+
+
 def _enabled_custom_action(key: str, content: dict) -> bool:
     """key 屬於新主機上已啟用的非內建 alert action（例如 action.mattermost.param.url）。"""
     parts = key.split(".")
@@ -67,6 +92,7 @@ def leftover_resets(payload: dict, target_entry: dict, target_defaults: dict | N
 
     只處理完全在 local 定義的物件（removable）；app 內建物件的值是 10.x 自己的預設，不能動。
     不知道預設值時（None），無法分辨「有人改過」和「10.x 新增的預設值」，只還原已啟用的自訂 alert action。
+    alert action 的欄位查不到預設值時也保留原值，因為清空布林或數字欄位可能不合法。
     """
     if not (target_entry.get("acl") or {}).get("removable"):
         return {}
@@ -77,6 +103,8 @@ def leftover_resets(payload: dict, target_entry: dict, target_defaults: dict | N
         if key in payload or key == "disabled" or key.startswith("eai:"):
             continue
         if target_defaults is None and not _enabled_custom_action(key, content):
+            continue
+        if key not in defaults and _unknown_action_setting(key):
             continue
         fallback = "0" if ACTION_SWITCH.fullmatch(key) else ""
         default = defaults.get(key, fallback)

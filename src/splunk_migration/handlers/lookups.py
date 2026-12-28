@@ -13,7 +13,7 @@ import hashlib
 import io
 from pathlib import Path
 
-from ..catalog import BUILTIN_LOOKUP_FILES
+from ..catalog import BUILTIN_LOOKUP_FILES, RUNTIME_LOOKUP_APPS
 from ..client import SplunkClient, SplunkError
 from ..records import make_record, ns_owner, remap_missing_owner
 from ..results import Results
@@ -55,8 +55,11 @@ def export(src: SplunkClient, raw: Path) -> int:
 
 def transform(raw: Path, conv: Path, known_users: set[str]) -> dict:
     out = []
-    for item in read_json(raw / "lookups.json", []) or []:
+    items = read_json(raw / "lookups.json", []) or []
+    for item in items:
         rec = make_record("lookups", item["entry"])
+        if rec["app"] in RUNTIME_LOOKUP_APPS:
+            continue
         rec["content"] = {}
         rec["file"] = item["file"]
         if item["error"]:
@@ -64,7 +67,7 @@ def transform(raw: Path, conv: Path, known_users: set[str]) -> dict:
         resolve_owner(rec, known_users)
         out.append(rec)
     write_json(conv / "lookups.json", out)
-    return {"total": len(out), "custom": len(out)}
+    return {"total": len(items), "custom": len(out), "skipped_builtin": len(items) - len(out)}
 
 
 def normalize(text: str) -> str:

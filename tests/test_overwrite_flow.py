@@ -33,6 +33,7 @@ class FakeSplunk:
     """和真的 Splunk 一樣：清單不包含 [default]，要另外查。default_api 決定哪個端點查得到。"""
 
     default_api = "configs"
+    alert_actions = ()
 
     def __init__(self, router):
         self.conf = {"savedsearches": [], "inputs": []}
@@ -59,6 +60,8 @@ class FakeSplunk:
             name = parts[-2] if conf == "savedsearches" else f"{parts[-3]}://{parts[-2]}"
             self.find(conf, name, parts[2])["content"]["disabled"] = "0" if parts[-1] == "enable" else "1"
             return response(200, json={})
+        if parts[-1] == "conf-alert_actions":
+            return response(200, json=feed(self.alert_actions)) if self.alert_actions else response(403, json={})
         if parts[-1] == "default" and req.method == "GET":
             if self.default_api != ("configs" if "configs" in parts else "properties"):
                 return response(404, json={"messages": [{"text": "not found"}]})
@@ -237,3 +240,33 @@ def test_same_name_objects_migrated_together_are_not_reported(router, dst, splun
     res = run_import(dst, run_dir, apply=False)
     assert not [i for i in res.items if i["action"] == "same_name_elsewhere"]
     assert f"| savedsearches | search/{NAME} | 預計更新 |" in import_report(res, apply=False, overwrite=True)
+
+
+# --- 使用者故事：在新主機 UI 存過的 alert 會帶一堆 action.* 欄位，預設值在 alert_actions.conf -------------
+@pytest.mark.parametrize("known", [True, False])
+def test_action_settings_are_restored_to_valid_values_not_blanked(router, dst, splunk, run_dir, known):
+    if known:
+        splunk.alert_actions = [entry("email", {"use_tls": "1", "width_sort_columns": "1", "auth_password": "SECRET"}),
+                                entry("webhook", {"enable_allowlist": "0"})]
+    c = splunk.find("savedsearches", NAME)["content"]
+    c.update({"action.email.use_tls": "0", "action.email.width_sort_columns": "1", "action.webhook.enable_allowlist": "0",
+              "action.email.cc": "someone@example.com", "action.email.auth_password": "x", "dispatchAs": "user"})
+    res = run_import(dst, run_dir)
+    c = splunk.find("savedsearches", NAME)["content"]
+    assert c["action.email.use_tls"] == ("1" if known else "0")  # 查得到就還原，查不到就保留，都不會是空值
+    assert c["action.email.width_sort_columns"] == "1" and c["action.webhook.enable_allowlist"] == "0"
+    assert c["action.email.cc"] == "" and c["dispatchAs"] == "owner"
+    assert "SECRET" not in json.dumps(c)  # 全域密碼不會被抄進 alert
+    reset = next(i["reset"] for i in res.items if i["target"] == f"search/{NAME}")
+    assert "action.webhook.enable_allowlist" not in reset
+    assert is_clean(verify(dst, run_dir))
+
+
+def test_monitoring_console_lookup_is_not_migrated(tmp_path):
+    from splunk_migration.handlers import lookups
+    write_json(tmp_path / "raw" / "lookups.json", [
+        {"entry": entry("assets.csv", app="splunk_monitoring_console"), "file": "a", "error": None},
+        {"entry": entry("PORT.csv"), "file": "b", "error": None}])
+    lookups.transform(tmp_path / "raw", tmp_path / "converted", set())
+    data = json.loads((tmp_path / "converted" / "lookups.json").read_text(encoding="utf-8"))
+    assert [r["name"] for r in data] == ["PORT.csv"]

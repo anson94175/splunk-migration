@@ -72,6 +72,9 @@ BUILTIN_INDEXES = {
 # Splunk 隨附的 lookup 檔（每台都有，lookup-table-files 仍標示為 removable）
 BUILTIN_LOOKUP_FILES = {"geo_countries.kmz", "geo_us_states.kmz"}
 
+# 由 Splunk 自己產生的 lookup（監控主控台的主機清單等），內容只對原本那台主機有意義
+RUNTIME_LOOKUP_APPS = {"splunk_monitoring_console"}
+
 # 內建角色
 BUILTIN_ROLES = {"admin", "power", "user", "can_delete", "splunk-system-role", "sc_admin"}
 

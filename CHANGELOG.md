@@ -7,6 +7,15 @@
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-28
+
+### Changed
+- 不再搬移 `splunk_monitoring_console` 的 lookup（例如 `assets.csv`）：由 Splunk 自己產生，內容只對原本那台主機有意義。
+
+### Fixed
+- `import --overwrite` 會把 saved search 的 `action.email.use_tls`、`action.webhook.enable_allowlist` 等欄位清成空值：這些預設值在 `alert_actions.conf`。改為還原成該檔的值；查不到預設值的布林、數字欄位保留原值。`dispatchAs` 還原成 `owner`。
+- 沒有要更新既有物件的類別，不再顯示「取不到新主機的 [default]」。
+
 ## [0.3.1] - 2026-12-28
 
 ### Added
@@ -90,7 +99,8 @@
 - 舊主機唯讀保護：用戶端層級會拒絕所有對來源端的寫入請求。
 - 依版本自動選擇 Search API：8.x 用 v1，9.x 以上用 v2。
 
-[Unreleased]: https://github.com/anson94175/splunk-migration/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/anson94175/splunk-migration/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/anson94175/splunk-migration/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/anson94175/splunk-migration/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/anson94175/splunk-migration/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/anson94175/splunk-migration/compare/v0.1.0...v0.2.0
