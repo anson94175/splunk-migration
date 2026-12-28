@@ -8,6 +8,7 @@
 ## [Unreleased]
 
 ### Added
+- `mm-resolve` 指令（開發機用，只送 GET）：以 Mattermost API 查出草稿中 channel ID 的 team / 頻道名稱，依 `GET /api/v4/hooks/incoming` 的 channel_id 自動填入 hook；沒有或有多個 webhook 的頻道會標示出來，token 缺 `manage_webhooks` 時只標頻道名稱。可用 `MM_PROXY` 指定 proxy（Splunk 連線仍不走 proxy），不需要 Splunk 設定。
 - `channels` 指令（只讀舊主機）：列出啟用 mattermost 的 alert 分別送到哪個 `param.channel`，並產生 `action-map.draft-<時間>.json` 草稿。
 - `action-map.json` 支援依頻道分送：`route_by`、`routes`、`hooks_file`，每個頻道對應一個 incoming webhook（可寫 webhook 名稱或 URL，`"*"` 為預設路由），樣板以 `{route.url}` 代入；找不到路由的 alert 保留原設定並列為人工項目。
 - `DST_TLS_CHECK_HOSTNAME` / `SRC_TLS_CHECK_HOSTNAME`：仍然驗證憑證鏈，只略過主機名稱比對，必須搭配 `*_CA_BUNDLE` 使用。適用於新主機使用 Splunk 預設憑證（沒有 SAN）並以 IP 連線的情況。

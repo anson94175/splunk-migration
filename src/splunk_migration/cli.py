@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import __version__
 from .client import SplunkClient, SplunkError
-from .config import ConfigError, Settings, load_settings
+from .config import ConfigError, Settings, load_env_file, load_settings
 from .store import new_run_dir, resolve_run, timestamp, write_json, write_text_bom
 
 
@@ -203,6 +203,32 @@ def cmd_channels(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mm_resolve(settings: Settings | None, args: argparse.Namespace) -> int:
+    """開發機用：不需要 Splunk 設定，只讀 MM_URL / MM_TOKEN / MM_PROXY。"""
+    import json
+    import os
+
+    from .channels import dump
+    from .mattermost import MattermostClient, local_hook_names, resolve
+
+    draft_path = Path(args.draft)
+    draft = json.loads(draft_path.read_text(encoding="utf-8-sig"))
+    client = MattermostClient(os.environ.get("MM_URL", ""), os.environ.get("MM_TOKEN", ""),
+                              proxy=os.environ.get("MM_PROXY") or None)
+    resolved, md = resolve(draft, client, local_hook_names(Path(args.hooks)))
+    out_dir = Path(args.out) if args.out else draft_path.parent
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ts = timestamp()
+    out_json = out_dir / f"action-map.resolved-{ts}.json"
+    out_md = out_dir / f"mm-channels-{ts}.md"
+    write_text_bom(out_json, dump(resolved))
+    write_text_bom(out_md, md)
+    print(md.splitlines()[2])
+    print(f"報告：{out_md}")
+    print(f"對照檔：{out_json}")
+    return 0
+
+
 def cmd_cutover(settings: Settings, args: argparse.Namespace) -> int:
     from .cutover import cutover, rollback
 
@@ -281,6 +307,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--action", default="mattermost", help="alert action 名稱（預設 mattermost）")
     sp.add_argument("--param", default="param.channel", help="用來分組的參數（預設 param.channel）")
 
+    sp = sub.add_parser("mm-resolve", help="開發機用：以 Mattermost API 查頻道名稱並自動填入 hook（只送 GET）")
+    sp.add_argument("--draft", required=True, help="channels 指令產生的 action-map.draft-*.json")
+    sp.add_argument("--hooks", default="mattermost-incoming-webhooks/webhooks.json", help="本機 webhook 清單")
+    sp.add_argument("--out", help="輸出資料夾（預設與草稿相同）")
+
     sp = sub.add_parser("diff-alert", help="比對同名 alert / saved search 在兩台主機的設定（兩邊都只讀）")
     sp.add_argument("name", help="alert 名稱（含空白或中文請用引號包起來）")
     sp.add_argument("--dst-name", help="新主機那一筆的名稱（和舊主機不同名時）")
@@ -298,8 +329,9 @@ def build_parser() -> argparse.ArgumentParser:
 COMMANDS = {
     "check": cmd_check, "export": cmd_export, "transform": cmd_transform, "import": cmd_import,
     "verify": cmd_verify, "sources": cmd_sources, "cutover": cmd_cutover, "apps": cmd_apps,
-    "diff-alert": cmd_diff_alert, "channels": cmd_channels,
+    "diff-alert": cmd_diff_alert, "channels": cmd_channels, "mm-resolve": cmd_mm_resolve,
 }
+NO_SPLUNK_COMMANDS = {"mm-resolve"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -312,13 +344,26 @@ def main(argv: list[str] | None = None) -> int:
     if getattr(args, "reset_passwords", False) and not args.overwrite:
         print("--reset-passwords 需要搭配 --overwrite")
         return 2
+    from .mattermost import MattermostError
+
     try:
+        if args.cmd in NO_SPLUNK_COMMANDS:
+            if Path(args.env).is_file():
+                load_env_file(args.env)
+            return COMMANDS[args.cmd](None, args)
         settings = load_settings(args.env)
         return COMMANDS[args.cmd](settings, args)
     except (ConfigError, FileNotFoundError) as e:
         print(f"錯誤：{e}")
         return 2
+    except MattermostError as e:
+        print(f"錯誤：{e}")
+        return 3
     except urllib.error.URLError as e:
+        if args.cmd in NO_SPLUNK_COMMANDS:
+            print(f"連線失敗：{e.reason}")
+            print("請檢查 MM_URL 與 MM_PROXY（開發機連 HTTPS 需經過公司 proxy）")
+            return 3
         print(f"連線失敗：{e.reason}")
         print("請檢查 URL、8089 埠是否可連，以及 TLS 設定（SRC_VERIFY_TLS / DST_CA_BUNDLE）")
         return 3

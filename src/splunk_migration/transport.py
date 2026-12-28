@@ -1,6 +1,7 @@
 """只用 Python 標準函式庫的 HTTP 層（工作機不需要安裝任何第三方套件）。
 
-- UrllibTransport 一律不走 proxy（ProxyHandler({})），也不讀 HTTP(S)_PROXY 環境變數。
+- UrllibTransport 預設不走 proxy（ProxyHandler({})），也不讀 HTTP(S)_PROXY 環境變數；
+  只有明確傳入 proxy（Mattermost 查詢用）時才經過 proxy，Splunk 連線一律不傳。
 - TLS：verify=False → 不驗證（只允許舊主機）；verify=<路徑> → 以該 CA bundle 驗證；
   verify=True → 系統預設（Windows 上為 Windows 憑證存放區）。
 - 4xx / 5xx 不拋例外，轉成 Response 交給上層判斷。
@@ -88,11 +89,13 @@ def make_ssl_context(verify: bool | str, check_hostname: bool = True) -> ssl.SSL
 
 
 class UrllibTransport:
-    def __init__(self, verify: bool | str = True, timeout: float = 300.0, check_hostname: bool = True):
+    def __init__(self, verify: bool | str = True, timeout: float = 300.0, check_hostname: bool = True,
+                 proxy: str | None = None):
         self.timeout = timeout
         self.ssl_context = make_ssl_context(verify, check_hostname)
+        self.proxies = {"http": proxy, "https": proxy} if proxy else {}
         self.opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler({}),
+            urllib.request.ProxyHandler(self.proxies),
             urllib.request.HTTPSHandler(context=self.ssl_context),
         )
 

@@ -25,6 +25,7 @@ check → export → transform →（人工項目）→ import → verify → �
 | `cutover` | 新主機 | 啟用 alerts / inputs；`--rollback` 反向停用 |
 | `apps` | 新舊兩台（只讀） | 比對兩台的 app 版本與 alert action 參數 key，寫到 `exports/apps-<時間>.md`（參數值已遮蔽） |
 | `channels` | 舊主機（只讀） | 列出啟用 mattermost 的 alert 分別送到哪個 `param.channel`，寫到 `exports/channels-<時間>.md`，並產生 `exports/action-map.draft-<時間>.json` 草稿；`--action`、`--param` 可改成別的 action / 參數 |
+| `mm-resolve --draft <草稿>` | Mattermost（開發機，只讀） | 用 Mattermost API 查出草稿中每個 channel ID 的 team / 頻道名稱，依 incoming webhook 的 channel 自動填入 `hook`，寫出 `action-map.resolved-<時間>.json` 與 `mm-channels-<時間>.md`；不需要 Splunk 設定，讀 `.env` 的 `MM_URL`、`MM_TOKEN`、`MM_PROXY` |
 | `diff-alert "<名稱>"` | 新舊兩台（只讀） | 比對同名 alert / saved search 在兩台的設定差異，寫到 `exports/diff-alert-<時間>.md`（URL / token / 驗證標頭的值已遮蔽）；會先列出名稱相似的候選，同名多筆時用 `--dst-owner`、`--src-owner`、`--app` 指定，新主機名稱不同時用 `--dst-name` |
 
 ## 工作機準備（Windows PowerShell）
@@ -94,8 +95,9 @@ python splunk_migrate.py transform
 - **mattermost 依頻道改用 incoming webhook**：舊 alert 以 Mattermost API 加 `param.channel` 指定頻道，新主機每個頻道要用各自的 incoming webhook。
   1. 把 webhook 清單 `mattermost-incoming-webhooks\webhooks.json` 放到資料資料夾（URL 等同密碼，這個檔案不進 git、也不在壓縮檔裡，要另外複製）。格式：`{"_base": "https://<mattermost>/hooks/", "webhooks": [{"name": "Security-Alert", "id": "<hook id>"}]}`。
   2. 執行 `python splunk_migrate.py channels`，看 `channels-*.md` 每個頻道有哪些 alert。
-  3. 在 `action-map.draft-*.json` 每個 routes 的 `hook` 填上 webhook 名稱（不分大小寫），另存成 `action-map.json`。沒列到的頻道可以加一個 `"*"` 路由當預設；沒有預設時，那些 alert 保留原設定並列為人工項目。
-  4. 重跑 `transform`。改寫後的 body 與新主機手動重建的 alert 相同（`username`、`icon_url`、`text` = 舊的 message），舊的 API URL 與 Bearer token 不會帶到新主機。
+  3. （選用，開發機）把草稿複製到開發機的 `data\`，在 `.env` 設定 `MM_URL`、`MM_TOKEN`、`MM_PROXY` 後執行 `uv run splunk-migrate mm-resolve --draft data\action-map.draft-<時間>.json`：每個頻道會標上名稱，只有一個 incoming webhook 的頻道自動填入 `hook`，其他的看 `mm-channels-*.md` 的狀態欄。token 沒有 `manage_webhooks` 權限時只會標頻道名稱。
+  4. 在 `action-map.draft-*.json`（或 `action-map.resolved-*.json`）每個 routes 的 `hook` 填上 webhook 名稱（不分大小寫），另存成 `action-map.json`。沒列到的頻道可以加一個 `"*"` 路由當預設；沒有預設時，那些 alert 保留原設定並列為人工項目。
+  5. 重跑 `transform`。改寫後的 body 與新主機手動重建的 alert 相同（`username`、`icon_url`、`text` = 舊的 message），舊的 API URL 與 Bearer token 不會帶到新主機。
 - **帳號與 LDAP**：在 `.env` 設定 `SKIP_STEPS=users,auth`，工具就不碰本機帳號和 LDAP / SAML 設定，改由人工處理。沒有設定時，LDAP bind 密碼匯不出來，請在 `.env` 設定 `LDAP_BIND_PASSWORD_<STRATEGY>`。
 - **SAML**：IdP 端的 ACS URL 會跟著新主機改變，請手動設定。
 - **警告**：Python 2 腳本、自訂 JavaScript、HTML dashboard、自訂 alert action、SHA-1 憑證等。
