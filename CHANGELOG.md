@@ -8,6 +8,8 @@
 ## [Unreleased]
 
 ### Added
+- `channels` 指令（只讀舊主機）：列出啟用 mattermost 的 alert 分別送到哪個 `param.channel`，並產生 `action-map.draft-<時間>.json` 草稿。
+- `action-map.json` 支援依頻道分送：`route_by`、`routes`、`hooks_file`，每個頻道對應一個 incoming webhook（可寫 webhook 名稱或 URL，`"*"` 為預設路由），樣板以 `{route.url}` 代入；找不到路由的 alert 保留原設定並列為人工項目。
 - `DST_TLS_CHECK_HOSTNAME` / `SRC_TLS_CHECK_HOSTNAME`：仍然驗證憑證鏈，只略過主機名稱比對，必須搭配 `*_CA_BUNDLE` 使用。適用於新主機使用 Splunk 預設憑證（沒有 SAN）並以 IP 連線的情況。
 - `check` 會顯示每台主機使用的 TLS 設定；憑證驗證失敗時，會提示可以怎麼處理。
 - `splunk_migrate.py` 免安裝啟動檔：工作機只要有 Python 3.11 以上，就能用 `python splunk_migrate.py <指令>` 執行。
@@ -27,6 +29,7 @@
 - 讀取 JSON 時接受帶 BOM 的檔案。
 - `sources` 的輸出改寫到 `EXPORTS_DIR`（檔名帶時間），並移除 `--out` 參數。
 - 列出 indexes 時加上 `datatype=all`，metrics index 也會納入匯出與比對。
+- `action-map.example.json` 改為實際的參數：舊 mattermost 的 `param.channel` / `param.message`，Better Webhook 的 `param.url` / `param.body_format` / `param.flatten_mv`，body 格式與新主機手動重建的 alert 相同。
 - lookup 匯出時略過 Splunk 隨附的 `geo_countries.kmz`、`geo_us_states.kmz`，不再列為人工項目。
 - 報告中的「下一步」指令改為 `python splunk_migrate.py`。
 - README 的工作機準備改為離線流程：開發機 `git pull` 後整個複製程式資料夾，程式與資料（`.env`、`exports\`）分開放。

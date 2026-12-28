@@ -5,6 +5,7 @@ data/
 *.csv
 *.pem
 action-map.json
+mattermost-incoming-webhooks/
 
 # Python / uv
 .venv/

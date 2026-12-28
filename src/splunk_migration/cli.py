@@ -185,6 +185,24 @@ def cmd_apps(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_channels(settings: Settings, args: argparse.Namespace) -> int:
+    from .channels import collect, draft_action_map, dump, render
+
+    with _connect(_src(settings)) as src:
+        groups = collect(src, args.action, args.param)
+    ts = timestamp()
+    settings.exports_dir.mkdir(parents=True, exist_ok=True)
+    md = settings.exports_dir / f"channels-{ts}.md"
+    draft = settings.exports_dir / f"action-map.draft-{ts}.json"
+    write_text_bom(md, render(groups, args.action, args.param))
+    write_text_bom(draft, dump(draft_action_map(groups, args.action, args.param)))
+    total = sum(len(v) for v in groups.values())
+    print(f"{total} 個 alert 啟用 {args.action}，分送到 {len(groups)} 個 {args.param}")
+    print(f"清單：{md}")
+    print(f"對照檔草稿：{draft}（填好 hook 後另存成 action-map.json）")
+    return 0
+
+
 def cmd_cutover(settings: Settings, args: argparse.Namespace) -> int:
     from .cutover import cutover, rollback
 
@@ -259,6 +277,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("apps", help="比對兩台主機的 app 與 alert action（兩邊都只讀）")
 
+    sp = sub.add_parser("channels", help="列出舊主機 alert 送往的頻道，並產生 action-map 草稿（唯讀）")
+    sp.add_argument("--action", default="mattermost", help="alert action 名稱（預設 mattermost）")
+    sp.add_argument("--param", default="param.channel", help="用來分組的參數（預設 param.channel）")
+
     sp = sub.add_parser("diff-alert", help="比對同名 alert / saved search 在兩台主機的設定（兩邊都只讀）")
     sp.add_argument("name", help="alert 名稱（含空白或中文請用引號包起來）")
     sp.add_argument("--dst-name", help="新主機那一筆的名稱（和舊主機不同名時）")
@@ -276,7 +298,7 @@ def build_parser() -> argparse.ArgumentParser:
 COMMANDS = {
     "check": cmd_check, "export": cmd_export, "transform": cmd_transform, "import": cmd_import,
     "verify": cmd_verify, "sources": cmd_sources, "cutover": cmd_cutover, "apps": cmd_apps,
-    "diff-alert": cmd_diff_alert,
+    "diff-alert": cmd_diff_alert, "channels": cmd_channels,
 }
 
 

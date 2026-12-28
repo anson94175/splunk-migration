@@ -81,9 +81,115 @@ def test_load_action_map(tmp_path):
         load_action_map(p)
 
 
-def test_example_action_map_is_valid():
+def write_hooks(folder: Path, names=("Security-Alert", "Netflow-Alert")) -> None:
+    (folder / "mattermost-incoming-webhooks").mkdir(parents=True, exist_ok=True)
+    hooks = {"_base": "https://mm.example.com/hooks/",
+             "webhooks": [{"name": n, "id": f"id-{n.lower()}"} for n in names]}
+    (folder / "mattermost-incoming-webhooks" / "webhooks.json").write_text(json.dumps(hooks), encoding="utf-8")
+
+
+def test_example_action_map_is_valid(tmp_path):
     example = Path(__file__).resolve().parents[1] / "action-map.example.json"
-    assert load_action_map(example)
+    (tmp_path / "action-map.json").write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
+    write_hooks(tmp_path)
+    amap = load_action_map(tmp_path / "action-map.json")
+    assert amap["mattermost"]["routes"]["CHANNEL_ID_A"]["url"] == "https://mm.example.com/hooks/id-security-alert"
+
+
+# --- 使用者故事：舊 alert 送往不同 Mattermost 頻道，新主機每個頻道用各自的 incoming webhook -------------
+def mm_alert(name, channel):
+    return entry(name, {"search": "index=net", "actions": "email,mattermost", "action.email": "1",
+                        "action.mattermost": "1", "action.mattermost.param.channel": channel,
+                        "action.mattermost.param.url": "https://mm.example.com/api/v4/posts",
+                        "action.mattermost.param.header": "Bearer OLD-TOKEN",
+                        "action.mattermost.param.message": ":warning: **$name$**\n$result.x$%"})
+
+
+def routed_map(tmp_path, routes):
+    from splunk_migration.channels import BODY_TEMPLATE
+    write_hooks(tmp_path)
+    p = tmp_path / "action-map.json"
+    p.write_text(json.dumps({"mattermost": {
+        "to": "better_webhook", "route_by": "param.channel",
+        "hooks_file": "mattermost-incoming-webhooks/webhooks.json", "routes": routes,
+        "params": {"param.url": "{route.url}", "param.body_format": BODY_TEMPLATE, "param.flatten_mv": "0"}}}),
+        encoding="utf-8")
+    return load_action_map(p)
+
+
+def test_each_channel_gets_its_own_webhook(tmp_path):
+    amap = routed_map(tmp_path, {"chA": {"hook": "security-alert", "_alerts": ["a1"]},
+                                 "chB": {"url": "https://mm.example.com/hooks/direct"}})
+    recs, _ = transform_entries(K["savedsearches"], [mm_alert("a1", "chA"), mm_alert("a2", "chB")],
+                                None, set(), amap)
+    a1, a2 = (r["content"] for r in recs)
+    assert a1["action.better_webhook.param.url"] == "https://mm.example.com/hooks/id-security-alert"
+    assert a2["action.better_webhook.param.url"] == "https://mm.example.com/hooks/direct"
+    body = json.loads(a1["action.better_webhook.param.body_format"])
+    assert body["username"] == "Splunk Alert" and body["icon_url"].startswith("https://")
+    assert body["text"] == ":warning: **$name$**\n$result.x$%"  # 換行經 JSON 跳脫後原樣還原
+    assert a1["action.better_webhook.param.flatten_mv"] == "0"
+    assert not any(k.startswith("action.mattermost") for k in a1)  # 舊 token 不會帶到新主機
+    assert a1["actions"] == "email,better_webhook" and a1["action.email"] == "1"
+    warning = " ".join(recs[0]["warnings"])
+    assert "param.channel = `chA` → security-alert" in warning and "hooks/" not in warning
+
+
+def test_unrouted_channel_kept_for_manual_unless_default(tmp_path):
+    amap = routed_map(tmp_path, {"chA": {"hook": "Security-Alert"}})
+    recs, _ = transform_entries(K["savedsearches"], [mm_alert("a3", "chZ")], None, set(), amap)
+    assert recs[0]["content"]["action.mattermost"] == "1" and "action.better_webhook" not in recs[0]["content"]
+    assert "`chZ` 沒有對照的路由" in recs[0]["manual"][0]
+
+    amap = routed_map(tmp_path, {"chA": {"hook": "Security-Alert"}, "*": {"hook": "Netflow-Alert"}})
+    recs, _ = transform_entries(K["savedsearches"], [mm_alert("a3", "chZ")], None, set(), amap)
+    assert recs[0]["content"]["action.better_webhook.param.url"].endswith("id-netflow-alert")
+
+
+@pytest.mark.parametrize("routes, extra, message", [
+    ({"chA": {"hook": "No-Such-Hook"}}, {}, "不在 webhook 清單裡"),
+    ({"chA": {"hook": ""}}, {}, "還沒填 hook 名稱"),
+    ({"chA": {"hook": "Security-Alert"}}, {"hooks_file": None}, "需要設定 hooks_file"),
+    ({"chA": {"hook": "Security-Alert"}}, {"route_by": None}, "route_by"),
+])
+def test_bad_routes_rejected(tmp_path, routes, extra, message):
+    write_hooks(tmp_path)
+    spec = {"to": "better_webhook", "route_by": "param.channel",
+            "hooks_file": "mattermost-incoming-webhooks/webhooks.json", "routes": routes, "params": {}}
+    spec.update({k: v for k, v in extra.items() if v is not None})
+    for k in [k for k, v in extra.items() if v is None]:
+        del spec[k]
+    p = tmp_path / "action-map.json"
+    p.write_text(json.dumps({"mattermost": spec}), encoding="utf-8")
+    with pytest.raises(ConfigError, match=message):
+        load_action_map(p)
+
+
+def test_channels_lists_alerts_per_channel_and_drafts_map(router, src, tmp_path):
+    from splunk_migration.channels import collect, draft_action_map, dump, render
+    router.get(f"{SRC}/servicesNS/-/-/configs/conf-savedsearches").respond(json=feed([
+        mm_alert("a1", "chA"), mm_alert("a2", "chA"), mm_alert("a3", "chB"),
+        entry("no-mm", {"action.mattermost": "0", "action.mattermost.param.channel": "chC"}),
+        entry("builtin", {"action.mattermost": "1"}, removable=False)]))
+
+    groups = collect(src)
+    assert {k: [a["name"] for a in v] for k, v in groups.items()} == {"chA": ["a1", "a2"], "chB": ["a3"]}
+    md = render(groups, "mattermost", "param.channel")
+    assert "3 個自訂 alert" in md and "## `chA`（2 個 alert）" in md
+    assert "OLD-TOKEN" not in md and "api/v4" not in md
+    assert all(c.request.method == "GET" for c in router.calls if "/auth/login" not in c.request.url.path)
+
+    draft = draft_action_map(groups, "mattermost", "param.channel")
+    assert draft["mattermost"]["routes"]["chA"] == {"hook": "", "_alerts": ["a1", "a2"]}
+    p = tmp_path / "action-map.json"
+    p.write_text(dump(draft), encoding="utf-8")
+    write_hooks(tmp_path)
+    with pytest.raises(ConfigError, match="還沒填 hook"):  # 草稿沒填完不能用
+        load_action_map(p)
+    for r in draft["mattermost"]["routes"].values():
+        r["hook"] = "Security-Alert"
+    p.write_text(dump(draft), encoding="utf-8")
+    assert load_action_map(p)["mattermost"]["routes"]["chB"]["url"].endswith("id-security-alert")
 
 
 # --- 使用者故事：私人物件的擁有者在新主機沒有帳號，物件仍要搬過去，改由 nobody 擁有 -------------

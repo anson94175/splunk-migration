@@ -1,10 +1,25 @@
 {
-  "_comment": "複製成 action-map.json（放在執行指令的資料夾）後，依 `apps` 指令產生的 apps-*.md 修改 key 名稱。{param.xxx} 代入舊 alert 的 action.<來源>.param.xxx；{param.xxx|json} 以 JSON 字串代入；沒有 {} 的樣板是固定值。",
+  "_comment": "建議用 `channels` 指令產生草稿再修改。複製成 action-map.json（放在執行指令的資料夾）。{param.xxx} 代入舊 alert 的 action.<來源>.param.xxx；{param.xxx|json} 以 JSON 字串代入；{route.xxx} 代入依 route_by 挑到的路由欄位；沒有 {} 的樣板是固定值。",
   "mattermost": {
     "to": "better_webhook",
+    "route_by": "param.channel",
+    "hooks_file": "mattermost-incoming-webhooks/webhooks.json",
+    "routes": {
+      "CHANNEL_ID_A": {
+        "hook": "Security-Alert",
+        "_alerts": [
+          "範例 alert 1"
+        ]
+      },
+      "CHANNEL_ID_B": {
+        "hook": "Netflow-Alert"
+      },
+      "_說明": "也可以直接寫 {\"url\": \"https://.../hooks/xxx\"}；加 \"*\" 當作沒列到的頻道的預設路由"
+    },
     "params": {
-      "param.url": "{param.webhook_url}",
-      "param.body_format": "{\"text\": {param.message|json}}"
+      "param.url": "{route.url}",
+      "param.body_format": "{\n  \"username\": \"Splunk Alert\",\n  \"icon_url\": \"https://lh3.googleusercontent.com/-4Lhp8AoYN2M/Xd9amnkmdbI/AAAAAAAADSg/PJom9-OESvgzNar7OYLjHImzVvyTzwIsQCLcBGAsYHQ/h120/Bird.png\",\n  \"text\": {param.message|json}\n}",
+      "param.flatten_mv": "0"
     }
   }
 }
