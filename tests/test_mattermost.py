@@ -75,7 +75,7 @@ def test_no_hook_multiple_hooks_missing_channel_and_existing_hook(mm):
     hooks.respond(json=[{"id": "h-c1", "channel_id": "chC", "display_name": "C1"},
                         {"id": "h-c2", "channel_id": "chC", "display_name": "C2"}])
     routes = {"chA": route(), "chC": route(), "gone": route(), "chB": route(hook="Manual"), "*": {"hook": "x"}}
-    out, md = resolve(draft(routes), client, LOCAL)
+    out, md = resolve(draft(routes), client, {"h-sec": "Security-Alert"})  # C1、C2 都不在本機清單
     r = out["mattermost"]["routes"]
     assert r["chA"]["hook"] == "" and "還沒有 incoming webhook" in md
     assert r["chC"]["hook"] == "" and r["chC"]["_candidates"] == ["C1", "C2"]
@@ -153,3 +153,12 @@ def test_token_pasted_with_bearer_prefix_is_accepted(mm):
     client = MattermostClient(MM, f"  Bearer {TOKEN} ", transport=router)
     client.get_json("/channels/chA")
     assert router.calls.last.request.headers["Authorization"] == f"Bearer {TOKEN}"
+
+
+def test_hook_missing_from_local_list_is_ignored_when_choosing(mm):
+    _, client, hooks = mm
+    hooks.respond(json=[{"id": "h-test", "channel_id": "chA", "display_name": "Jimmy"},
+                        {"id": "h-sec", "channel_id": "chA", "display_name": "security-alert"}])
+    out, _ = resolve(draft({"chA": route()}), client, {"h-sec": "security-alert"})
+    assert out["mattermost"]["routes"]["chA"]["hook"] == "security-alert"
+    assert "_candidates" not in out["mattermost"]["routes"]["chA"]

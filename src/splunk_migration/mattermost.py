@@ -130,6 +130,9 @@ def resolve(draft: dict, client: MattermostClient, local_names: dict[str, str] |
         info = channel_info(client, channel_id, team_cache)
         route["_channel"] = _label(info)
         matches = by_channel.get(channel_id, [])
+        known = [h for h in matches if h["id"] in local_names]
+        if len(matches) > 1 and len(known) == 1:  # 不在 webhooks.json 的（例如測試用）視為忽略
+            matches = known
         alerts = len(route.get("_alerts", []))
         if route.get("hook"):
             status = "已填，未變更"
