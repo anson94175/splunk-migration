@@ -3,7 +3,9 @@ import pytest
 from splunk_migration.cutover import cutover, rollback, toggle_path
 from splunk_migration.store import write_json
 
-from .conftest import DST, writes
+from .conftest import DST, entry, feed, writes
+
+INPUTS = f"{DST}/servicesNS/-/-/configs/conf-inputs"
 
 
 def r(kind, name, orig_disabled=False, app="search", owner="nobody", sharing="app"):
@@ -41,6 +43,7 @@ def test_toggle_paths(dst):
 
 
 def test_dry_run_changes_nothing(router, dst, run_dir):
+    router.get(INPUTS).respond(json=feed([]))
     result = cutover(dst, run_dir, apply=False)
     assert writes(router, DST) == []
     assert not list(run_dir.glob("cutover-*.json"))
@@ -51,6 +54,7 @@ def test_dry_run_changes_nothing(router, dst, run_dir):
 
 def test_cutover_and_rollback_are_inverse(router, dst, run_dir):
     """cutover 與 --rollback 依紀錄檔互為反向操作；monitor 只啟用已勾選的。"""
+    router.get(INPUTS).respond(json=feed([entry("udp://514", {"disabled": "1"})]))
     router.post(url__regex=rf"{DST}/servicesNS/.*/(enable|disable)").respond(json={})
 
     def raw(c):
@@ -81,3 +85,23 @@ def test_cutover_and_rollback_are_inverse(router, dst, run_dir):
 def test_rollback_without_record(dst, tmp_path):
     with pytest.raises(FileNotFoundError):
         rollback(dst, tmp_path, apply=True)
+
+
+# --- 使用者故事：新主機已經在收 syslog，切換與退回都不能讓它中斷 -------------------------------
+def test_input_already_enabled_is_left_alone_even_on_rollback(router, dst, run_dir):
+    router.get(INPUTS).respond(json=feed([entry("udp://514", {"disabled": "0"})]))
+    post = router.post(url__regex=rf"{DST}/servicesNS/.*/(enable|disable)").respond(json={})
+    result = cutover(dst, run_dir, apply=True)
+    assert "新主機原本就已啟用，不變更：search/udp://514" in result["notes"]
+    rollback(dst, run_dir, apply=True)
+    assert post.called and not any("/udp/" in c.request.url.path for c in post.calls)
+
+
+def test_rerun_keeps_inputs_enabled_by_previous_cutover_in_record(router, dst, run_dir):
+    """cutover 部分失敗後重跑，rollback 仍要能停用第一次啟用的 input。"""
+    state = router.get(INPUTS).respond(json=feed([entry("udp://514", {"disabled": "1"})]))
+    router.post(url__regex=rf"{DST}/servicesNS/.*/(enable|disable)").respond(json={})
+    cutover(dst, run_dir, apply=True)
+    state.respond(json=feed([entry("udp://514", {"disabled": "0"})]))
+    again = cutover(dst, run_dir, apply=False)
+    assert "search/udp://514" in {i["target"] for i in again["enabled"]}

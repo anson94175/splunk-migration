@@ -22,6 +22,7 @@
   }
 路由裡的欄位以 `{route.xxx}` 代入樣板；寫 hook 時會自動補上 `route.url`。
 找不到路由的 alert 保留原設定並列為人工項目。
+來源 action 在 alert 裡是停用狀態時不改寫，但會移除它的參數，避免舊 token 被帶到新主機。
 """
 
 from __future__ import annotations
@@ -129,12 +130,22 @@ def apply_action_map(rec: dict, action_map: dict | None) -> None:
         return
     c = rec["content"]
     for src, spec in action_map.items():
-        if not to_bool(c.get(f"action.{src}", False)):
-            continue
         prefix = f"action.{src}."
+        src_keys = [k for k in c if k == f"action.{src}" or k.startswith(prefix)]
+        names = [a.strip() for a in str(c.get("actions", "")).split(",") if a.strip()]
+        if not to_bool(c.get(f"action.{src}", src in names)):
+            if src_keys:
+                for k in src_keys:
+                    del c[k]
+                if src in names:
+                    c["actions"] = ",".join(a for a in names if a != src)
+                rec["warnings"].append(f"alert action `{src}` 在這個 alert 是停用狀態，不搬移它的參數")
+            continue
         values = {k[len(prefix):]: v for k, v in c.items() if k.startswith(prefix)}
         to = spec["to"]
         via = ""
+        outcome = {"from": src, "to": to, "route": "", "ok": False}
+        rec.setdefault("action_rewrites", []).append(outcome)
         if spec.get("route_by"):
             key = str(values.get(spec["route_by"], ""))
             route = spec["routes"].get(key) or spec["routes"].get("*")
@@ -143,18 +154,19 @@ def apply_action_map(rec: dict, action_map: dict | None) -> None:
                                      f"{spec['route_by']} = `{key}` 沒有對照的路由，保留原設定")
                 continue
             values.update({f"route.{k}": v for k, v in route.items() if not k.startswith("_")})
-            via = f"（{spec['route_by']} = `{key}` → {route.get('hook') or '指定 URL'}）"
+            outcome["route"] = route.get("hook") or "指定 URL"
+            via = f"（{spec['route_by']} = `{key}` → {outcome['route']}）"
         try:
             new_params = {f"action.{to}.{k}": render(t, values) for k, t in spec.get("params", {}).items()}
         except MissingParam as e:
             rec["manual"].append(f"alert action `{src}` 無法改寫為 `{to}`：alert 裡沒有 `{e.args[0]}`，保留原設定")
             continue
-        for k in [k for k in c if k == f"action.{src}" or k.startswith(prefix)]:
+        for k in src_keys:
             del c[k]
         c[f"action.{to}"] = "1"
         c.update(new_params)
         if "actions" in c:
-            names = [a.strip() for a in str(c["actions"]).split(",") if a.strip()]
             names = [to if a == src else a for a in names]
             c["actions"] = ",".join(dict.fromkeys(names))
+        outcome["ok"] = True
         rec["warnings"].append(f"alert action `{src}` 已改寫為 `{to}`{via}")

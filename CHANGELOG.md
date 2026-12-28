@@ -7,7 +7,13 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-28
+
 ### Added
+- `import --apply --overwrite` 在第一次寫入前，把將被覆蓋的新主機物件（含 ACL 與 lookup 內容）備份到 `overwritten-<時間>.json`；備份失敗就不寫入。
+- 匯入報告新增「覆蓋時還原為新主機預設值的欄位」「同名但位置不同」「維持啟用的 input」。
+- `verify` 會比對 conf 類物件的內容，列出和舊主機不同的欄位名稱（不列值）；有差異時視為不一致。
+- 轉換報告新增「alert action 改寫結果」：每個 webhook 對應的 alert 數與未改寫數。
 - `mm-resolve` 指令（開發機用，只送 GET）：以 Mattermost API 查出草稿中 channel ID 的 team / 頻道名稱，依 `GET /api/v4/hooks/incoming` 的 channel_id 自動填入 hook；沒有或有多個 webhook 的頻道會標示出來，token 缺 `manage_webhooks` 時只標頻道名稱。可用 `MM_PROXY` 指定 proxy（Splunk 連線仍不走 proxy），不需要 Splunk 設定。
 - `channels` 指令（只讀舊主機）：列出啟用 mattermost 的 alert 分別送到哪個 `param.channel`，並產生 `action-map.draft-<時間>.json` 草稿。
 - `action-map.json` 支援依頻道分送：`route_by`、`routes`、`hooks_file`，每個頻道對應一個 incoming webhook（可寫 webhook 名稱或 URL，`"*"` 為預設路由），樣板以 `{route.url}` 代入；找不到路由的 alert 保留原設定並列為人工項目。
@@ -23,6 +29,9 @@
 - syslog 送方清單：`export` 與 `sources` 會另外產生 `syslog_sources.csv`，依 source、host 列出 udp:/tcp: 網路 input 的送方，以及 host 是否為 IP。
 
 ### Changed
+- `import --overwrite` 改為真正以舊主機為準：新主機改過、舊主機沒有自訂的 conf 欄位會還原成預設值，不再殘留。
+- 新主機上已啟用的 input 匯入後維持啟用（不分 app），避免中斷 syslog 接收；`cutover` 不變更它，`--rollback` 也不會停掉它。
+- Splunk API 錯誤（例如登入失敗）改為顯示清楚的訊息，不再印出 traceback。
 - 最低 Python 版本從 3.13 降到 3.11（`.python-version` 改為 3.11），讓連不到 Python 下載點的工作機可以直接使用本機已安裝的 Python 3.11。
 - 執行期改為**零第三方依賴**：`httpx` 換成標準函式庫的 `urllib` 加 `ssl`，`python-dotenv` 換成內建的 `.env` 解析器。
 - 新主機沒有設定 `DST_CA_BUNDLE` 時，改用作業系統的憑證存放區（Windows 憑證存放區）驗證 TLS，原本用的是 certifi 內建的公開 CA。
@@ -35,6 +44,9 @@
 - 報告中的「下一步」指令改為 `python splunk_migrate.py`。
 - README 的工作機準備改為離線流程：開發機 `git pull` 後整個複製程式資料夾，程式與資料（`.env`、`exports\`）分開放。
 - README 的 syslog 說明改為 Windows：新主機開放防火牆 UDP 514，先以新 IP 接收、逐台切換設備，最後再接手舊 IP。
+
+### Fixed
+- 舊 alert action 在 alert 裡是停用狀態時，舊的 URL 與 Bearer token 會原樣帶到新主機；改為移除它的參數。
 
 ### Removed
 - 執行期依賴 `httpx`、`python-dotenv`，以及開發依賴 `respx`。
@@ -60,5 +72,6 @@
 - 舊主機唯讀保護：用戶端層級會拒絕所有對來源端的寫入請求。
 - 依版本自動選擇 Search API：8.x 用 v1，9.x 以上用 v2。
 
-[Unreleased]: https://github.com/anson94175/splunk-migration/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/anson94175/splunk-migration/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/anson94175/splunk-migration/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/anson94175/splunk-migration/releases/tag/v0.1.0

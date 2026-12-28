@@ -1,7 +1,9 @@
 """階段 3：把轉換後的紀錄匯入新主機。
 
 - 預設 dry-run：只對目標端做 GET，列出預計動作；加 apply=True 才寫入。
-- 已存在的物件預設略過；overwrite=True 時更新。
+- 已存在的物件預設略過；overwrite=True 時以舊主機為準覆蓋：新主機自行改過、舊主機沒有自訂的欄位會還原成預設值，
+  而且在第一次寫入前先備份新主機的原內容。
+- 新主機上已啟用的 input 維持啟用，避免中斷資料接收；alert 一律停用，等 cutover。
 - entity 類別以目標端 `_new` 的 eai:attributes 過濾欄位，被丟掉的欄位記錄在結果中。
 - 目標端沒有的 app，其下物件略過並記錄（app 由人工安裝）。
 - 工具不刪除任何目標端物件（KV Store 在 --overwrite 時清空 collection 資料除外）。
@@ -19,7 +21,21 @@ from .catalog import KINDS, SPECIAL_STEPS, Kind
 from .client import SplunkClient, SplunkError
 from .config import Settings
 from .handlers import auth, kvstore, lookups, users
-from .records import entry_key, label, ns_owner, record_key, remap_missing_owner
+from .overwrite import (
+    backup_targets,
+    enabled_input_names,
+    leftover_resets,
+    same_name_elsewhere,
+    stanza_key,
+)
+from .records import (
+    conf_defaults,
+    entry_key,
+    label,
+    ns_owner,
+    record_key,
+    remap_missing_owner,
+)
 from .results import Results
 from .store import read_json
 
@@ -102,7 +118,10 @@ def import_kind(
     if not records:
         return
     path = dst.svc(kind.endpoint) if kind.style == "global" else dst.ns(kind.endpoint)
-    existing = {entry_key(e) if kind.style != "global" else ("", e["name"], "") for e in dst.list_entries(path, kind.list_params)}
+    entries = dst.list_entries(path, kind.list_params)
+    existing = {entry_key(e) if kind.style != "global" else ("", e["name"], ""): e for e in entries}
+    defaults = conf_defaults(entries) if kind.style == "conf" else None
+    enabled_inputs = enabled_input_names(entries) if kind.name == "inputs" else set()
     schema_cache: dict[str, Schema | None] = {}
 
     for rec in records:
@@ -115,7 +134,12 @@ def import_kind(
         if kind.style != "global" and rec["app"] not in apps:
             res.add(kind.name, target, "skipped_missing_app", f"目標端沒有 app `{rec['app']}`，請先安裝")
             continue
-        exists = record_key(rec) in existing
+        if kind.style != "global":
+            others = same_name_elsewhere(rec, entries)
+            if others:
+                res.add(kind.name, target, "same_name_elsewhere", "；".join(others))
+        current = existing.get(record_key(rec))
+        exists = current is not None
         if exists and not overwrite:
             res.add(kind.name, target, "skipped_exists")
             continue
@@ -123,8 +147,14 @@ def import_kind(
         if app not in schema_cache:
             schema_cache[app] = schema_fields(dst, kind, app)
         payload, dropped = filter_payload(rec["content"], schema_cache[app])
+        resets = leftover_resets(payload, current, defaults) if exists and kind.style == "conf" else {}
+        payload.update(resets)
+        detail = ""
+        if stanza_key(rec["name"]) in enabled_inputs:
+            payload["disabled"] = "0"
+            detail = "新主機已啟用，維持啟用"
         if not apply:
-            res.add(kind.name, target, "planned_update" if exists else "planned_create", dropped=dropped)
+            res.add(kind.name, target, "planned_update" if exists else "planned_create", detail, dropped, sorted(resets))
             continue
         try:
             if exists:
@@ -133,7 +163,7 @@ def import_kind(
                 dst.post(_collection_path(dst, kind, rec), {"name": rec["name"], **payload})
             if kind.acl and kind.style != "global":
                 apply_acl(dst, kind.endpoint, rec)
-            res.add(kind.name, target, "updated" if exists else "created", dropped=dropped)
+            res.add(kind.name, target, "updated" if exists else "created", detail, dropped, sorted(resets))
         except SplunkError as e:
             res.add(kind.name, target, "error", str(e), dropped)
 
@@ -156,6 +186,12 @@ def import_all(
     apps = target_apps(dst)
     users_on_target = target_users(dst)
     skip = set(settings.skip_steps)
+    if apply and overwrite:
+        selected = {k.name for k in KINDS} | {"lookups"}
+        backup = backup_targets(dst, run_dir, apps=apps, users_on_target=users_on_target,
+                                selected=(selected & only if only else selected) - skip)
+        if backup:
+            log(f"  覆蓋前的新主機設定已備份：{backup}")
 
     steps: list[tuple[int, str, Callable[[], None]]] = []
     for kind in KINDS:

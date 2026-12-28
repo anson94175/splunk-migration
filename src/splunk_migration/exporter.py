@@ -9,16 +9,8 @@ from pathlib import Path
 from .catalog import KINDS
 from .client import SplunkClient, SplunkError
 from .handlers import auth, kvstore, lookups, users
+from .records import conf_defaults
 from .store import write_json
-
-
-def _defaults_from(entries: list[dict]) -> dict | None:
-    """conf 類別的 [default] stanza（優先取 system app 的），用來去除未自訂的繼承值。"""
-    candidates = [e for e in entries if e.get("name") == "default"]
-    if not candidates:
-        return None
-    candidates.sort(key=lambda e: 0 if (e.get("acl") or {}).get("app") == "system" else 1)
-    return candidates[0].get("content") or {}
 
 
 def export_all(src: SplunkClient, run_dir: Path, log: Callable[[str], None] = print) -> dict:
@@ -48,7 +40,7 @@ def export_all(src: SplunkClient, run_dir: Path, log: Callable[[str], None] = pr
             continue
         write_json(raw / f"{kind.name}.json", entries)
         if kind.style == "conf":
-            defaults = _defaults_from(entries)
+            defaults = conf_defaults(entries)
             if defaults is not None:
                 write_json(raw / "_defaults" / f"{kind.name}.json", defaults)
         counts[kind.name] = len(entries)

@@ -4,8 +4,8 @@
 
 - 只搬設定，不搬已索引的歷史資料（buckets）。
 - 舊主機**一律唯讀**：工具只發出 GET 與唯讀搜尋，用戶端在程式層面就會擋下任何寫入。
-- 匯入預設 **dry-run**，可以重複執行：先在正式新主機上演練，之後再用 `--overwrite` 正式匯入。
-- 新主機上的 alerts 和 inputs 匯入時一律停用，到切換日才由 `cutover` 一次開啟；可以用 `--rollback` 退回。
+- 匯入預設 **dry-run**，可以重複執行：同名設定用 `--overwrite` 以舊主機為準覆蓋，覆蓋前會先備份新主機的原內容。
+- alerts 匯入時一律停用，到切換日才由 `cutover` 一次開啟；可以用 `--rollback` 退回。inputs 也一樣，但新主機上已經啟用的 input 會維持啟用，避免中斷資料接收。
 
 ## 流程總覽
 
@@ -20,7 +20,7 @@ check → export → transform →（人工項目）→ import → verify → �
 | `export` | 舊主機（唯讀） | 匯出全部設定到 `exports/<時間>/raw/`，並產生 `sources.csv`（forwarder）與 `syslog_sources.csv`（syslog 等網路 input 的送方） |
 | `transform` | 不連線 | 篩選、轉換，產生 `report.md` 與 `cutover-confirm.txt` |
 | `import` | 新主機 | 預設 dry-run；`--apply` 才寫入 |
-| `verify` | 新主機（只讀） | 比對缺少項目、只存在目標端的項目、KV 筆數 |
+| `verify` | 新主機（只讀） | 比對缺少項目、內容和舊主機不同的欄位、只存在目標端的項目、KV 筆數 |
 | `sources` | 舊主機（唯讀） | 列出近期仍送資料到舊主機的 forwarder 與 syslog 送方，寫到 `exports/sources-<時間>.csv`、`exports/syslog_sources-<時間>.csv`；加 `--target` 另外列出已送到新主機的 syslog 送方 |
 | `cutover` | 新主機 | 啟用 alerts / inputs；`--rollback` 反向停用 |
 | `apps` | 新舊兩台（只讀） | 比對兩台的 app 版本與 alert action 參數 key，寫到 `exports/apps-<時間>.md`（參數值已遮蔽） |
@@ -90,8 +90,14 @@ python splunk_migrate.py transform
 打開 `exports\<時間>\report.md`，依序處理：
 
 - **App / TA**：工具不會搬 app。請先到 Splunkbase 下載相容 10.6 的版本，裝到新主機；自行開發的 app 要先改成 Python 3。新主機上沒有的 app，它底下的物件在 import 時會被略過。
+- **沿用舊主機的告警 app**（`TA-slack-webhook-alert`、`abuseipdb_check`）：以舊主機的 app 資料夾為準，不要直接換成 Splunkbase 上名稱相近的 app。
+  1. 從舊主機複製 `etc\apps\<app>`（只複製，不修改舊主機），先確認程式相容 Python 3 與 10.6，再放到新主機的 `etc\apps\`。
+  2. 非機密設定可以沿用舊的 `local\*.conf`。webhook URL、API key 請在新主機的 app 設定頁重新輸入：舊主機加密過的值綁定該主機的 `splunk.secret`，不能直接搬。
+  3. Slack webhook 的名稱必須和舊主機完全相同，因為 alert 以 `param.slack_webhook_name` 引用。
+  4. 重新啟動新主機。
+- **`slack` app 的全域設定**（webhook URL 或 token）工具不會搬，請在新主機的 app 設定頁設定。
 - **app 比對**：執行 `python splunk_migrate.py apps`，確認 alert 用到的 action 在新主機都有。
-- **alert action 換成別的 app**（例如 mattermost 改用 Better Webhook）：依 `apps-*.md` 的參數 key，把程式資料夾的 `action-map.example.json` 複製成 `action-map.json` 並修改，再重跑 `transform`。報告的警告欄會列出「已改寫為 …」。
+- **alert action 換成別的 app**（例如 mattermost 改用 Better Webhook）：依 `apps-*.md` 的參數 key，把程式資料夾的 `action-map.example.json` 複製成 `action-map.json` 並修改，再重跑 `transform`。報告的「alert action 改寫結果」會列出每個 webhook 對應幾個 alert、有幾個未改寫。
 - **mattermost 依頻道改用 incoming webhook**：舊 alert 以 Mattermost API 加 `param.channel` 指定頻道，新主機每個頻道要用各自的 incoming webhook。
   1. 把 webhook 清單 `mattermost-incoming-webhooks\webhooks.json` 放到資料資料夾（URL 等同密碼，這個檔案不進 git、也不在壓縮檔裡，要另外複製）。格式：`{"_base": "https://<mattermost>/hooks/", "webhooks": [{"name": "Security-Alert", "id": "<hook id>"}]}`。
   2. 執行 `python splunk_migrate.py channels`，看 `channels-*.md` 每個頻道有哪些 alert。
@@ -105,11 +111,19 @@ python splunk_migrate.py transform
 ### 2. 演練（匯入正式新主機）
 
 ```powershell
-python splunk_migrate.py import            # dry-run：確認預計的動作
-python splunk_migrate.py import --apply
+python splunk_migrate.py import --overwrite            # dry-run：確認預計的動作
+python splunk_migrate.py import --apply --overwrite
 # 在「新主機」上重新啟動 Splunk（例如 $SPLUNK_HOME/bin/splunk restart），讓 conf 類設定完整生效
 python splunk_migrate.py verify
 ```
+
+新主機已經有人手動建立部分設定時，第一次匯入就要加 `--overwrite`，否則同名的設定會被略過。先看 dry-run 報告的這幾節：
+
+- **覆蓋時還原為新主機預設值的欄位**：新主機改過、但舊主機沒有自訂的欄位。
+- **同名但位置不同**：新主機在其他 app 或私人物件裡另有同名的物件。工具不會動它們，請人工判斷，避免切換後重複告警。
+- **維持啟用的 input**：新主機已經在使用，匯入後不會停用。
+
+`--apply --overwrite` 會在第一次寫入前，把將被覆蓋的物件原內容寫到 `exports\<時間>\overwritten-<時間>.json`；備份失敗就不寫入。這個檔案可能含有 webhook URL 等機密，只能留在工作機。備份供人工還原使用，不包含帳號、LDAP / SAML 設定與 KV Store 資料。
 
 - 擁有者在新主機上沒有帳號的物件，會改由 `nobody` 擁有（私人物件改為 app 分享），並列在匯入報告的「擁有者改為 nobody」。帳號建好後如需還原，請手動調整。
 - 新建立的使用者帳號會拿到隨機的暫時密碼，第一次登入時必須更改。暫時密碼只會寫進 `exports\<時間>\users-temp-passwords.csv`，發送給使用者後請刪除這個檔案。
@@ -129,12 +143,14 @@ python splunk_migrate.py verify
 
 | 類別 | 預設 | `--overwrite` |
 |---|---|---|
-| 一般物件 | 已存在就略過 | 更新 |
+| 一般物件 | 已存在就略過 | 以舊主機為準覆蓋。conf 類物件（alert、props、inputs 等）在新主機多改的欄位會還原成預設值；app 內建的物件只更新舊主機有自訂的欄位 |
 | 使用者 | 已存在就略過 | 只更新 roles、email 等屬性，**不重設密碼**；要重設時加 `--reset-passwords` |
 | lookup CSV | 內容相同就略過，不同就略過並提示 | 內容相同就略過，不同就整份取代 |
 | KV Store | 以 `_key` upsert | 先清空該 collection，再完整寫入 |
 
-`verify` 會列出「只存在目標端」的物件，例如演練之後才在舊主機上刪除的物件。工具**不會刪除**這些物件，請人工判斷是否刪除。
+`verify` 會列出「只存在目標端」的物件，例如演練之後才在舊主機上刪除的物件。工具**不會刪除**這些物件，請人工判斷是否刪除。「內容不同」只列出欄位名稱，alert 可以再用 `diff-alert` 看細節。
+
+> **`cutover` 之後不要再執行 `import --apply --overwrite`**，否則 alert 會再次被停用。
 
 ### 4. 切換日
 
@@ -147,7 +163,7 @@ python splunk_migrate.py verify
    python splunk_migrate.py cutover --apply
    ```
 
-   只有來源端原本就是啟用的物件才會被啟用。執行紀錄會寫進 `cutover-<時間>-enable.json`。
+   只有來源端原本就是啟用的物件才會被啟用；新主機原本就已啟用的 input 不會變更，`--rollback` 也不會停掉它。執行紀錄會寫進 `cutover-<時間>-enable.json`。
 
 4. 一段時間後，找出還在送資料到舊主機的 forwarder 和 syslog 設備（多半是直接用 IP 連線，或 DNS 快取還沒更新）：
 
@@ -201,9 +217,9 @@ python splunk_migrate.py cutover --rollback --apply
 | lookup CSV | 用搜尋匯出；匯入時以 `makeresults format=csv` 分批寫入 |
 | data models、dashboards、nav、panels | 以目標端 `_new` 定義的欄位過濾，被丟掉的欄位列在匯入報告中 |
 | saved searches / alerts | 一律以停用狀態匯入 |
-| inputs | 一律以停用狀態匯入；HEC token 值保留不變 |
+| inputs | 以停用狀態匯入，但新主機上已啟用的同名 input 維持啟用（不分 app）；HEC token 值保留不變 |
 | ACL | 還原 owner、sharing、讀寫權限；擁有者在舊主機已不存在，或在新主機沒有帳號的物件，改由 `nobody` 擁有 |
-| alert action | 依 `action-map.json` 把舊 action 改寫成新 action（例如 mattermost → Better Webhook）；沒有對照檔就原樣搬移 |
+| alert action | 依 `action-map.json` 把舊 action 改寫成新 action（例如 mattermost → Better Webhook）；沒有對照檔就原樣搬移。舊 action 在 alert 裡是停用狀態時，只移除它的參數，不帶出舊 token |
 
 「自訂物件」的判斷方式：REST 回應中 `eai:acl.removable = true` 的物件，也就是在 local 層定義的物件。index 和 role 則以名稱排除內建項目。
 
@@ -238,5 +254,6 @@ src/splunk_migration/
   transform.py  轉換規則
   importer.py   import（_new schema 過濾、衝突處理、ACL）
   handlers/     users、auth、lookups、kvstore
+  overwrite.py  覆蓋規則與覆蓋前備份
   verify.py  cutover.py  sources.py  report.py  cli.py
 ```

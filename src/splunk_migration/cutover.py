@@ -3,6 +3,7 @@
 - 只啟用「來源端原本就是啟用」的物件。
 - monitor / script input 只啟用 cutover-confirm.txt 中已勾選（去掉 #）的項目。
 - 每次執行都寫一份 exports/<run>/cutover-<ts>-enable.json（或 -rollback.json）紀錄，rollback 依照最新一份紀錄反向操作。
+- 新主機上原本就啟用的 input 不列入紀錄，rollback 不會停掉它。
 - 完全不連舊主機。
 """
 
@@ -12,7 +13,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .client import SplunkClient, SplunkError
-from .records import label, ns_owner
+from .overwrite import is_enabled
+from .records import entry_key, label, ns_owner, record_key
 from .store import read_json, timestamp, write_json
 from .transform import input_type
 
@@ -88,13 +90,31 @@ def latest_log(run_dir: Path) -> Path | None:
     return logs[-1] if logs else None
 
 
+def _already_enabled_inputs(dst: SplunkClient, picked: list[dict]) -> set[tuple[str, str, str]]:
+    if not any(r["kind"] == "inputs" for r in picked):
+        return set()
+    return {entry_key(e) for e in dst.list_entries(dst.ns("configs/conf-inputs")) if is_enabled(e)}
+
+
+def _enabled_by_last_cutover(run_dir: Path) -> set[str]:
+    """上一次 cutover（尚未 rollback）啟用的路徑；重跑時要留在紀錄裡，rollback 才能完整還原。"""
+    record = latest_log(run_dir)
+    data = read_json(record) if record else {}
+    return {i["path"] for i in data["enabled"]} if data.get("mode") == "cutover" else set()
+
+
 def cutover(dst: SplunkClient, run_dir: Path, *, apply: bool, log: Callable[[str], None] = print) -> dict:
     picked, notes = candidates(run_dir)
     done, errors, manual = [], [], []
+    active = _already_enabled_inputs(dst, picked)
+    ours = _enabled_by_last_cutover(run_dir)
     for rec in picked:
         path = toggle_path(dst, rec, "enable")
         if path is None:
             manual.append(label(rec))
+            continue
+        if rec["kind"] == "inputs" and record_key(rec) in active and path not in ours:
+            notes.append(f"新主機原本就已啟用，不變更：{label(rec)}")
             continue
         if not apply:
             done.append({"kind": rec["kind"], "target": label(rec), "path": path, "planned": True})

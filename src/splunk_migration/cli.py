@@ -290,7 +290,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("import", help="匯入新主機（預設 dry-run）")
     sp.add_argument("--run")
     sp.add_argument("--apply", action="store_true", help="實際寫入")
-    sp.add_argument("--overwrite", action="store_true", help="已存在的物件改為更新")
+    sp.add_argument("--overwrite", action="store_true", help="已存在的物件以舊主機為準覆蓋（先備份新主機原內容）")
     sp.add_argument("--reset-passwords", action="store_true", help="已存在的使用者也重設暫時密碼（需搭配 --overwrite）")
     sp.add_argument("--only", help="只處理指定類別，逗號分隔，例如 savedsearches,views")
 
@@ -345,6 +345,7 @@ def main(argv: list[str] | None = None) -> int:
         print("--reset-passwords 需要搭配 --overwrite")
         return 2
     from .mattermost import MattermostError
+    from .overwrite import BackupError
 
     try:
         if args.cmd in NO_SPLUNK_COMMANDS:
@@ -356,7 +357,7 @@ def main(argv: list[str] | None = None) -> int:
     except (ConfigError, FileNotFoundError) as e:
         print(f"錯誤：{e}")
         return 2
-    except MattermostError as e:
+    except (BackupError, SplunkError, MattermostError) as e:
         print(f"錯誤：{e}")
         return 3
     except urllib.error.URLError as e:

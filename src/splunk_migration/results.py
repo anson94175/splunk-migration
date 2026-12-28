@@ -10,9 +10,11 @@ from dataclasses import dataclass, field
 class Results:
     items: list[dict] = field(default_factory=list)
 
-    def add(self, kind: str, target: str, action: str, detail: str = "", dropped: list[str] | None = None) -> None:
+    def add(self, kind: str, target: str, action: str, detail: str = "", dropped: list[str] | None = None,
+            reset: list[str] | None = None) -> None:
         self.items.append(
-            {"kind": kind, "target": target, "action": action, "detail": detail, "dropped": dropped or []}
+            {"kind": kind, "target": target, "action": action, "detail": detail, "dropped": dropped or [],
+             "reset": reset or []}
         )
 
     def counts(self) -> dict[str, Counter]:

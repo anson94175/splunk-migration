@@ -68,6 +68,15 @@ def remap_missing_owner(rec: dict, target_users: set[str] | None) -> str:
     return note
 
 
+def conf_defaults(entries: list[dict]) -> dict | None:
+    """conf 類別的 [default] stanza（優先取 system app 的），用來去除未自訂的繼承值。"""
+    candidates = [e for e in entries if e.get("name") == "default"]
+    if not candidates:
+        return None
+    candidates.sort(key=lambda e: 0 if (e.get("acl") or {}).get("app") == "system" else 1)
+    return candidates[0].get("content") or {}
+
+
 def label(rec: dict) -> str:
     who = f"@{rec['owner']}" if rec.get("sharing") == "user" else ""
     return f"{rec.get('app') or '-'}/{rec['name']}{who}"

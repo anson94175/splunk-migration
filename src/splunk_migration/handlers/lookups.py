@@ -115,6 +115,22 @@ def build_spl(chunk: str, filename: str, append: bool) -> str:
     )
 
 
+def current_contents(dst: SplunkClient, run_dir: Path, target_apps: set[str],
+                     users_on_target: set[str] | None) -> list[dict]:
+    """新主機上即將被取代（已存在且內容不同）的 lookup 原內容，供覆蓋前備份。"""
+    existing = {((e.get("acl") or {}).get("app"), e["name"]): e for e in dst.list_entries(dst.ns(ENDPOINT))}
+    out = []
+    for rec in read_json(run_dir / "converted" / "lookups.json", []) or []:
+        entry = existing.get((rec["app"], rec["name"]))
+        if rec["manual"] or rec["app"] not in target_apps or entry is None:
+            continue
+        remap_missing_owner(rec, users_on_target)
+        current = dst.search_csv(f"| inputlookup {_spl_quote(rec['name'])}", ns_owner(rec), rec["app"])
+        if digest(current) != digest((run_dir / "raw" / rec["file"]).read_text(encoding="utf-8")):
+            out.append({**entry, "csv": current})
+    return out
+
+
 def import_(dst: SplunkClient, run_dir: Path, res: Results, *, apply: bool, overwrite: bool,
             chunk_bytes: int, target_apps: set[str],
             users_on_target: set[str] | None = None) -> None:

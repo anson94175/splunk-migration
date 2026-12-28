@@ -58,11 +58,36 @@ def test_missing_param_keeps_original_and_flags_manual():
     assert "param.message" in recs[0]["manual"][0]
 
 
-def test_without_map_nothing_changes_and_disabled_action_untouched():
+def test_without_map_nothing_changes_and_disabled_action_leaks_nothing():
     plain, _ = transform_entries(K["savedsearches"], [alert({})], None, set())
     assert plain[0]["content"]["action.mattermost"] == "1"
     off, _ = transform_entries(K["savedsearches"], [alert({"action.mattermost": "0"})], None, set(), AMAP)
-    assert "action.better_webhook" not in off[0]["content"]
+    c = off[0]["content"]
+    assert "action.better_webhook" not in c
+    assert HOOK not in json.dumps(c) and not any(k.startswith("action.mattermost") for k in c)
+    assert c["actions"] == "slack"
+
+
+def test_slack_webhook_alert_is_kept_next_to_better_webhook():
+    """slack_webhook_alert 沿用舊主機設定，不受 mattermost 改寫影響。"""
+    keep = {"action.slack_webhook_alert": "1", "action.slack_webhook_alert.param.slack_webhook_name": "noc",
+            "action.slack_webhook_alert.param.message": "$name$"}
+    recs, _ = transform_entries(K["savedsearches"], [alert({**keep, "actions": "mattermost,slack,slack_webhook_alert"})],
+                                None, set(), AMAP)
+    c = recs[0]["content"]
+    assert {k: c[k] for k in keep} == keep
+    assert c["action.better_webhook"] == "1" and c["actions"] == "better_webhook,slack,slack_webhook_alert"
+
+
+def test_report_counts_rewritten_and_unrewritten_alerts(tmp_path):
+    amap = routed_map(tmp_path, {"chA": {"hook": "Security-Alert"}})
+    recs, _ = transform_entries(K["savedsearches"], [mm_alert("a1", "chA"), mm_alert("a2", "chA"), mm_alert("a3", "chZ")],
+                                None, set(), amap)
+    write_json(tmp_path / "converted" / "savedsearches.json", recs)
+    md = transform_report(tmp_path)
+    assert "已改寫 2 個、未改寫 1 個" in md
+    assert "| mattermost | better_webhook | Security-Alert | 2 |" in md and "**未改寫**：search/a3" in md
+    assert "OLD-TOKEN" not in md
 
 
 def test_fixed_value_template_for_globally_configured_url():
