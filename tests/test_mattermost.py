@@ -146,3 +146,10 @@ def test_mm_resolve_cli_needs_no_splunk_settings(mm, tmp_path, monkeypatch):
     resolved = next(tmp_path.glob("action-map.resolved-*.json"))
     assert json.loads(resolved.read_text(encoding="utf-8-sig"))["mattermost"]["routes"]["chA"]["hook"]
     assert next(tmp_path.glob("mm-channels-*.md"))
+
+
+def test_token_pasted_with_bearer_prefix_is_accepted(mm):
+    router, _, _ = mm
+    client = MattermostClient(MM, f"  Bearer {TOKEN} ", transport=router)
+    client.get_json("/channels/chA")
+    assert router.calls.last.request.headers["Authorization"] == f"Bearer {TOKEN}"

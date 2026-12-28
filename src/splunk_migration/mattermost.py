@@ -39,6 +39,9 @@ class MattermostClient:
         if not base_url or not token:
             raise ConfigError("需要 MM_URL 與 MM_TOKEN（寫在開發機的 .env）")
         self.base_url = base_url.rstrip("/")
+        token = token.strip()
+        if token.lower().startswith("bearer "):  # 直接貼了舊 alert 的 header 值
+            token = token[7:].strip()
         self._headers = {"Authorization": f"Bearer {token}", "Accept": "application/json",
                          "User-Agent": "splunk-migration"}
         self._transport: Transport = transport or UrllibTransport(True, timeout, proxy=proxy)
